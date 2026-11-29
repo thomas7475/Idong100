@@ -1,0 +1,34 @@
+Turn 52 - the GitHub push record (2026-11-29)
+
+Local: /home/z/my-project/idong-repo, branch main, HEAD 5254432
+("state(turn 51): T14 DECIDED - the platform decode: this unit is Gen-2
+hardware, the vendor never sends the bitstream, the marker records are
+0x0205 blob reads on the session plane"), clean tree, parent b898e3e
+(turn 50).
+
+1. Plain push retry (the ask):
+   $ git push origin main
+   fatal: could not read Username for 'https://github.com': No such
+   device or address   (non-interactive sandbox, no credentials cached;
+   the origin URL is plain https with no embedded token)
+
+2. PAT push (token inline in the push URL ONLY - masked here, never
+   stored in a file, a remote config, or a log):
+   $ git push https://<PAT>@github.com/thomas7475/Idong100.git main:main
+   To https://github.com/thomas7475/Idong100.git
+      b898e3e..5254432  main -> main
+
+3. Read-side verification (GitHub MCP plugin, list_commits):
+   remote main = 5254432fa9913c605c5a2ab03dfad86dccc78c1e
+   (full turn-51 commit message present, authored 2026-11-29T00:18:20Z;
+   history 5254432 -> b898e3e -> 22ec28c turn-49 merge, as expected)
+
+4. Local sync: refs/remotes/origin/main -> 5254432; git status
+   "## main...origin/main" clean, no ahead/behind.
+
+Note: the MCP GitHub App write path (the turn-51 403 "Resource not
+accessible by integration") was not needed this turn and was not
+retested - git + PAT is the working push path for this repo. If plugin
+writes are ever wanted: GitHub -> Settings -> Applications -> add
+Idong100 to the App's repository access; otherwise keep sending a PAT
+(fine-grained, Contents: Read and write).
