@@ -96,6 +96,18 @@ pub enum ProtocolError {
     BadMagic { magic: u32, expected: u32 },
     #[error("unexpected frame type {kind} (expected {expected})")]
     BadType { kind: u16, expected: u16 },
+    /// A same-cmd answer with the reply flag CLEAR (T15, turn 53: the
+    /// 2619 firmware answers an idle `0x0205` blob poll with a frame
+    /// whose +4 flags byte is not 0x01 - a form cap3/cap7 never show,
+    /// because the vendor does not poll `0x0205` while no app consumes).
+    /// The strict reader rejects it with this variant and carries the
+    /// actual flags/body so the next bench run shows the bytes; the
+    /// blob reader (`RuntimeSession::poll_stream_raw`) accepts it as
+    /// the idle form instead.
+    #[error(
+        "bare ack on {cmd:#06x}: reply flag clear (flags byte {flags:#04x}, body {body_len} B)"
+    )]
+    BareAck { cmd: u16, flags: u8, body_len: usize },
     #[error("status byte {0:#04x} not in expected set")]
     BadStatus(u8),
     /// Runtime command not decoded from the vendor stack (safety rule

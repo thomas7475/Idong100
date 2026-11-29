@@ -65,6 +65,32 @@ cargo run --features usb --example records -- --cmos        # T13: cold start + 
 
 The bench ladder T2-T13 with PASS criteria: `software/docs/LINUX_TESTS.md`.
 
+## Status (turn 53, 2026-11-29) - the T15 FAIL was a parser bug; the idle `0x0205` bare-ack form is now accepted and dumped
+
+The T15 bench (steps 1-5 PASS on a freshly flashed unit - the flash
+replay matched all 21,411 B readback, re-enumerated 0471:2500, version
+"2619", identity + calibration intact, the full vendor register phase
++ poll cycle 6/6, `0x0005` GET_CAL_INFO_START answered) failed [6/7]
+with `protocol error: unexpected frame type 517 (expected 517)`. That
+message is self-contradictory BY CONSTRUCTION: the reply reader
+accepts only `reply && cmd == expected`, so a same-cmd frame with the
+reply flag clear fell into the error arm printing kind == expected -
+**the device DID answer the idle blob poll; the reader refused its own
+expected type and dropped the bytes**. The turn-51 claim "cap7's
+steady state gets bare acks" is also corrected: the cap7 histogram has
+ZERO `0x0205` exchanges (the vendor's idle loop is `0x000d`+`0x040f`
+pairs + `0x0005` only - it never polls the blob read without an app
+consuming), so the idle answer form was unobserved until our own poll
+produced its first live sighting. The fix: the blob poll accepts any
+same-cmd frame, decodes it leniently (`StreamPollState::parse_lenient`)
+and saves the raw bytes so the next run finally shows the idle flags/
+body; `StreamPollState` gained the real code byte (body[1] - the bench
+printed aux[0] before); every other command names the shape precisely
+(`ProtocolError::BareAck`). 174 tests green with usb (163 without,
++4), nightly fmt clean. NEXT: rerun the bench for the idle dump, then
+T16 - the A/B with a video session running at the same time (the
+vendor only saw live records while consuming them).
+
 ## Status (turn 51, 2026-11-29) - T14 DECIDED: the unit is 2nd-generation hardware, the marker records are `0x0205` blob reads on the session plane
 
 The T14 bench (steps 1-3 PASS, then [4/7] FAIL: a byte-exact

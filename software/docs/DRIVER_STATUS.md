@@ -1,5 +1,40 @@
 # DRIVER_STATUS.md - how far the Rust driver is, what is missing
 
+Turn 53, 2026-11-29. **The T15 bench FAIL was a PARSER BUG, and the
+failure carries the first live evidence of the idle `0x0205` answer
+form.** The user's bench (after a fresh flash replay: readback matched
+21,411 B, re-enum 0471:2500, version "2619", identity + calibration
+intact) PASSED steps 1-5 - enumerate, identity, the full vendor
+register phase + poll cycle 6/6, and `0x0005` GET_CAL_INFO_START
+answered - then [6/7] failed on blob 1 with
+`protocol error: unexpected frame type 517 (expected 517)`. A
+self-contradictory message by construction: `read_until_reply` accepts
+only `f.reply && f.cmd == cmd`, so a same-cmd frame with the reply
+flag CLEAR hit the error arm printing `kind == expected` - the device
+DID answer the idle blob poll, the reader just refused its own
+expected type and dropped the bytes. The re-read of cap7 also kills a
+turn-51 claim: the histogram has ZERO `0x0205` exchanges - the idle
+steady state is `0x000d`+`0x040f` pairs plus `0x0005` every ~10 s;
+the vendor polls the blob read only while an app consumes (the
+ThirdLens capture, 2,963 exchanges). So the bare-ack form (reply flag
+clear on a `0x0205` answer) was never observed in any capture - our
+own idle poll produced its first live sighting. THE FIX: the blob poll
+path (`poll_stream`/`poll_stream_raw`) now accepts ANY same-cmd frame
+(`read_until_reply_lenient`), `StreamPollState::parse_lenient` decodes
+what is there (the idle bytes stay unknown until the next run dumps
+them - the bench now saves the bare frame byte-exact too), and
+`StreamPollState` gained the REAL code byte (`body[1]`; the bench used
+to print `aux[0]` as "code"). Every other command keeps the strict
+rule but names the shape precisely:
+`ProtocolError::BareAck { cmd, flags, body_len }`. 174 tests green
+with usb (163 without; +4: the bare-ack accept, the unknown-flag
+keeper, the strict BareAck name, the wrong-cmd BadType guard), nightly
+fmt clean, examples warning-free. NEXT BENCH: rerun
+`cargo run --features usb --example records -- --cmos --frames 10` -
+the idle answer's flags/body get dumped (the first bytes of that form
+anywhere), then T16: the A/B with a video session running at the same
+time (the vendor only SAW live records while consuming them).
+
 Turn 51, 2026-11-29. **T14 DECIDED, the platform decode settles the
 whole ladder: this unit is 2nd-GENERATION hardware, the vendor never
 downloads the bitstream to it, and the marker records flow as 64-B
@@ -422,22 +457,21 @@ failure collection: `docs/LINUX_TESTS.md` (turn 38/39, T8 updated turn
 
 ## What is missing, in order
 
-1. **The T15 bench run** (the one remaining bench run):
+1. **The T15 bench rerun** (the parser bug is fixed, turn 53):
    `cargo run --features usb --example records -- --cmos --frames 10`.
-   The platform-aware flow: [3/7] the full vendor register phase
-   (both sensors, framed - new this turn), [4/7] the PID platform
-   decode (Gen-2 -> the bitstream is skipped, matching the vendor),
-   [5/7] `0x0005` GET_CAL_INFO_START + the 64-B `0x0205` blob
-   records, [6/7] the verdict. Records with code 04 = the Gen-2
-   marker plane is LIVE and the blob payload layout is the next
-   decode; all code 00 = T16, the A/B with a video session running
-   at the same time (the vendor's own live 0x0205 records were all
-   captured with an app consuming them).
-2. **The blob payload layout** (after T15 PASS): the 64-B `0x0205`
+   The idle bare-ack answer that killed the last run is now ACCEPTED
+   and its raw bytes land in the outdir (the first bytes of that form
+   anywhere - cap3/cap7 have none). Verdicts: records with code 04 =
+   the Gen-2 marker plane is LIVE and the blob payload layout is the
+   next decode; all code 00 / bare-ack = T16, the A/B with a video
+   session running at the same time (the vendor's own live 0x0205
+   records were all captured with an app consuming them).
+2. **The blob payload layout** (after T15): the 64-B `0x0205`
    record beyond the frame counter - pair the raw dumps with the
    classifying.dll input model (the vendor classifier) and the
    StereoCameraBridge consumer; the marker x/y/z then either ride in
-   the record or stay host-computed like the Gen-1 plane.
+   the record or stay host-computed like the Gen-1 plane. The idle
+   bare-ack form's flags/body (turn-53 dump) decodes in the same pass.
 3. **P4 ROS 2: the rclrs glue** (`idong-ros2/src/lib.rs` +
    `node.rs`): declare the table-5 parameters, create the six
    interfaces with their QoS, run the executor loop that calls

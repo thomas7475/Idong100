@@ -855,14 +855,30 @@ xeyezHal_GetBlobData / GetImageData (p2 impls @0x7c00-0x8500):
 
 The vendor's data thread reads `0x0205` at `USBComFPS = 35`
 (xEyeUsb.ini); the turn-35 xEyeThirdLens capture saw 2,963 of them in
-120 s WITH live records (frame counter advancing), while the cap7
-steady state (lobby stuck, no game) got bare acks. Our benches'
-"0x0205 unanswered" was the same command on a device whose register
-phase had never completed and whose blob flow was never begun.
+120 s WITH live records (frame counter advancing).
 
-Driver (turn 51): `RuntimeSession::{blob_begin, poll_stream,
+**Turn-53 correction + the idle bare-ack form:** the pre-turn-53 claim
+"the cap7 steady state got bare acks" was WRONG - the cap7 histogram
+has ZERO `0x0205` exchanges at all (the idle steady state is
+`0x000d`+`0x040f` pairs plus `0x0005`; the vendor never polls the blob
+read while no app consumes). The first live idle answer came from the
+T15 bench itself (turn 53): the 2619 firmware answered OUR idle
+`0x0205` poll with a same-cmd frame whose +4 reply flag is CLEAR -
+a form cap3/cap7 never show, so its flags byte and body remain to be
+dumped on the next run. The driver accepts it: any same-cmd frame on
+the blob poll parses leniently (`StreamPollState::parse_lenient`,
+code byte = body[1]) and the raw bytes land in the bench outdir; on
+every OTHER command the same shape is the precise
+`ProtocolError::BareAck { cmd, flags, body_len }` (the old reader
+raised the self-contradictory `BadType { kind: 517, expected: 517 }`
+there - kind == expected, only the reply bit differed).
+
+Our benches' "0x0205 unanswered" was the same command on a device whose
+register phase had never completed and whose blob flow was never begun.
+
+Driver (turn 51 + 53): `RuntimeSession::{blob_begin, poll_stream,
 poll_stream_raw}` + `Session::{blob_begin, poll_stream_raw}`; the
 records bench T15 probes `0x0005` then reads `0x0205` records at the
-35 ms cadence, saving the raw 64-B dumps; the ENS/EP-0x83 plane stays
-available behind `--ens` for a Gen-1 unit, and the bitstream download
-behind `--fpga`.
+35 ms cadence, saving the raw 64-B dumps (the idle bare-ack frames are
+saved too, byte-exact); the ENS/EP-0x83 plane stays available behind
+`--ens` for a Gen-1 unit, and the bitstream download behind `--fpga`.

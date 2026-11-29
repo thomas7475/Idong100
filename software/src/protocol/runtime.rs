@@ -436,11 +436,42 @@ impl<'a> RuntimeSession<'a> {
     /// legitimate gap is the 0x0004 poll (~1.2 s = two empties), so the
     /// budget of 3 never trips on a healthy device (cap2/3/4 replays).
     fn read_until_reply(&mut self, cmd: u16) -> Result<(RtFrame, Vec<Vec<u8>>)> {
+        self.read_reply_inner(cmd, false)
+    }
+
+    /// [`Self::read_until_reply`] accepting the IDLE BARE-ACK form: a
+    /// same-cmd frame with the reply flag clear. T15 (turn 53): the
+    /// 2619 firmware answers an idle `0x0205` blob poll exactly that
+    /// way - the strict reader raised `BadType { kind: 517,
+    /// expected: 517 }` on it (kind == expected, because the cmd
+    /// matched and only the reply bit differed). cap3/cap7 contain no
+    /// bytes of this form (the vendor does not poll `0x0205` while no
+    /// app consumes - the cap7 steady state is `0x000d`+`0x040f` pairs
+    /// plus `0x0005`), so the flags/body stay unknown until a bench
+    /// dumps them; the frame is returned verbatim for exactly that.
+    fn read_until_reply_lenient(&mut self, cmd: u16) -> Result<(RtFrame, Vec<Vec<u8>>)> {
+        self.read_reply_inner(cmd, true)
+    }
+
+    fn read_reply_inner(&mut self, cmd: u16, accept_bare: bool) -> Result<(RtFrame, Vec<Vec<u8>>)> {
         let mut raws = Vec::new();
         let mut empties = 0u32;
         for _ in 0..1024 {
             match self.read_record()? {
                 RtRecord::Frame(f) if f.reply && f.cmd == cmd => return Ok((f, raws)),
+                RtRecord::Frame(f) if accept_bare && f.cmd == cmd => return Ok((f, raws)),
+                RtRecord::Frame(f) if f.cmd == cmd => {
+                    // The cmd matched but the reply flag is clear: the
+                    // bare-ack form. Named precisely (the old message
+                    // printed "unexpected frame type 517 (expected 517)"
+                    // - self-contradictory - and dropped the bytes).
+                    return Err(ProtocolError::BareAck {
+                        cmd: f.cmd,
+                        flags: f.flags,
+                        body_len: f.body.len(),
+                    }
+                    .into());
+                }
                 RtRecord::Frame(f) => {
                     // An unexpected framed record is a protocol error.
                     return Err(ProtocolError::BadType { kind: f.cmd, expected: cmd }.into());
@@ -774,20 +805,23 @@ impl<'a> RuntimeSession<'a> {
     pub fn poll_stream(&mut self) -> Result<crate::protocol::video::StreamPollState> {
         let req = RtFrame::request(CMD_STREAM_POLL, 0, &[])?;
         self.write_frame(&req)?;
-        let (rep, _) = self.read_until_reply(CMD_STREAM_POLL)?;
-        crate::protocol::video::StreamPollState::parse(&rep.body)
+        let (rep, _) = self.read_until_reply_lenient(CMD_STREAM_POLL)?;
+        Ok(crate::protocol::video::StreamPollState::parse_lenient(&rep.body))
     }
 
     /// [`Self::poll_stream`] keeping the raw 64-B record (the blob
     /// payload beyond the frame counter is still being decoded - the
-    /// bench saves these for offline analysis).
+    /// bench saves these for offline analysis). Turn 53: the idle
+    /// bare-ack form (reply flag clear, T15) is accepted here and the
+    /// raw frame bytes kept in the record dump, so the next bench run
+    /// finally shows the idle answer's flags and body.
     pub fn poll_stream_raw(
         &mut self,
     ) -> Result<(crate::protocol::video::StreamPollState, Vec<u8>)> {
         let req = RtFrame::request(CMD_STREAM_POLL, 0, &[])?;
         self.write_frame(&req)?;
-        let (rep, _) = self.read_until_reply(CMD_STREAM_POLL)?;
-        let state = crate::protocol::video::StreamPollState::parse(&rep.body)?;
+        let (rep, _) = self.read_until_reply_lenient(CMD_STREAM_POLL)?;
+        let state = crate::protocol::video::StreamPollState::parse_lenient(&rep.body);
         let mut record = rep.encode();
         record.truncate(crate::protocol::BLOB_RECORD_LEN);
         Ok((state, record))
@@ -989,10 +1023,83 @@ mod tests {
         drop(s);
         assert!(state.new_frame);
         assert_eq!(state.frame_no, 0x6d1b);
+        assert_eq!(state.code, 0x04, "the code byte is body[1]");
         assert_eq!(record.len(), 64);
         assert_eq!(&record[..6], &[0x7f, 0x55, 0x05, 0x02, 0x01, 0x00]);
         assert_eq!(&record[6..8], &[0x00, 0x04]);
         assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn poll_stream_raw_accepts_the_idle_bare_ack_form() {
+        // T15 (turn 53, the user's bench): the 2619 firmware answered
+        // an idle 0x0205 poll with a same-cmd frame whose reply flag is
+        // CLEAR. The old reader raised `BadType { kind: 517,
+        // expected: 517 }` (kind == expected: only the reply bit
+        // differed) and dropped the bytes. Now the bare form is
+        // accepted, decoded leniently (code 0, no counter) and the raw
+        // frame kept byte-exact for the dump.
+        let mut m =
+            MockTransport::new(vec![reply(vec![0x7f, 0x55, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00])]);
+        let mut s = RuntimeSession::new(&mut m);
+        let (state, record) = s.poll_stream_raw().unwrap();
+        drop(s);
+        assert!(!state.new_frame);
+        assert_eq!(state.code, 0);
+        assert_eq!(state.frame_no, 0);
+        assert_eq!(state.aux, [0u8; 4]);
+        assert_eq!(record, vec![0x7f, 0x55, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn poll_stream_raw_keeps_unknown_flag_and_body_forms() {
+        // The bare-ack flags/body are unobserved in cap3/cap7 (the
+        // vendor never polls 0x0205 while idle) - ANY same-cmd frame
+        // without the reply bit must be accepted and kept byte-exact,
+        // so the next bench run shows the real bytes (here: flags 0x02
+        // + a short body).
+        let mut m = MockTransport::new(vec![reply(vec![
+            0x7f, 0x55, 0x05, 0x02, 0x02, 0x00, 0xaa, 0xbb, 0xcc,
+        ])]);
+        let mut s = RuntimeSession::new(&mut m);
+        let (state, record) = s.poll_stream_raw().unwrap();
+        drop(s);
+        assert!(!state.new_frame, "0xbb is not a code 04");
+        assert_eq!(state.code, 0xbb, "lenient: body[1] is decoded as the code byte");
+        assert_eq!(state.frame_no, 0, "the body is too short for a counter");
+        assert_eq!(record, vec![0x7f, 0x55, 0x05, 0x02, 0x02, 0x00, 0xaa, 0xbb, 0xcc]);
+    }
+
+    #[test]
+    fn strict_reader_names_the_bare_ack_with_its_bytes() {
+        // Every command except the blob read keeps the strict rule: a
+        // same-cmd frame without the reply flag is now the BareAck
+        // error (cmd + flags + body length) instead of the
+        // self-contradictory BadType{kind == expected}.
+        let mut m =
+            MockTransport::new(vec![reply(vec![0x7f, 0x55, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00])]);
+        let mut s = RuntimeSession::new(&mut m);
+        let err = s.poll(CMD_STATE_QUERY).unwrap_err();
+        drop(s);
+        assert!(matches!(
+            err,
+            IdongError::Protocol(ProtocolError::BareAck { cmd: 0x000d, flags: 0x00, body_len: 2 })
+        ));
+    }
+
+    #[test]
+    fn wrong_cmd_frames_still_raise_badtype() {
+        // The BareAck fix must not swallow genuinely foreign frames.
+        let mut m =
+            MockTransport::new(vec![reply(vec![0x7f, 0x55, 0x0f, 0x04, 0x01, 0x00, 0x00, 0x00])]);
+        let mut s = RuntimeSession::new(&mut m);
+        let err = s.poll(CMD_STATE_QUERY).unwrap_err();
+        drop(s);
+        assert!(matches!(
+            err,
+            IdongError::Protocol(ProtocolError::BadType { kind: 0x040f, expected: 0x000d })
+        ));
     }
 
     #[test]

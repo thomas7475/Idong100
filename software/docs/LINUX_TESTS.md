@@ -536,9 +536,31 @@ The verdict matrix:
 | observation | verdict |
 | --- | --- |
 | [3/7] PASS + [5/7] `0x0005` answered + records with code 04 (NEW frames) | **PASS**: the Gen-2 marker plane is LIVE - the blob payload layout (the bytes past the frame counter) is the next decode, pair the dumps with the classifying.dll model |
-| records answered but all code 00 (no new frame) | the device pipeline is up but not producing data - the vendor saw live 0x0205 records only while an app consumed them; **T16 is the A/B with a video session running at the same time** |
+| records answered but all code 00 or the idle bare-ack form | the record plane is ANSWERING but the pipeline is not producing data - the vendor itself never polls 0x0205 while no app consumes (cap7 has zero 0x0205 exchanges); **T16 is the A/B with a video session running at the same time** |
+| `protocol error: unexpected frame type N (expected N)` | **the turn-53 parser bug - FIXED**: that message meant a same-cmd frame came back with the reply flag clear (the idle bare-ack form); the reader now accepts it on the blob poll, decodes it leniently and dumps the raw bytes - rerun this bench to see the idle answer's flags/body |
 | [5/7] `0x0005` itself silent | the register phase may need a fresh device landing (the self-reboot window) - rerun; if it persists, the blob-flow gate (StereoCameraBridge/classifier state) is the next decode |
 | [5/7] `0x0005` answered, every `0x0205` silent | the blob flow is open but the reader is gated - same ladder: fresh landing, then T16 with video, then the StereoCameraBridge gates |
+
+**T15 bench result (turn 53, the user's run): steps 1-5 PASS on a
+freshly flashed unit (bootloader flash replay PASS first: readback
+matched 21,411 B, re-enumerated 0471:2500 addr 14, version "2619",
+identity + calibration intact; register phase + poll cycle 6/6;
+`0x0005` GET_CAL_INFO_START answered), [6/7] FAIL on blob 1 with
+`protocol error: unexpected frame type 517 (expected 517)`.** The
+message was self-contradictory: the device DID answer with a `0x0205`
+frame, but its +4 reply flag was CLEAR - the strict reader rejected
+its own expected type and dropped the bytes, so the bench counted zero
+records. Root cause of the confusion: cap7 contains ZERO `0x0205`
+exchanges (the vendor's idle steady state is `0x000d`+`0x040f` pairs +
+`0x0005` every ~10 s; the vendor polls the blob read only while an app
+consumes - the ThirdLens capture), so the idle answer form was
+unobserved until our own poll hit it. Fix (turn 53): the blob poll
+accepts any same-cmd frame, `StreamPollState` gained the real code
+byte (body[1] - the bench used to print aux[0] as "code"), the idle
+form decodes leniently, and the raw bytes land in the outdir; strict
+commands name the same shape `BareAck { cmd, flags, body_len }`. NEXT:
+rerun the bench (the idle bytes get dumped), then T16 (the A/B with a
+video session up - the vendor only SAW live records while consuming).
 
 PASS criteria: [3/7] the 2-sensor register phase completes (26 writes,
 each acked); [5/7] `0x0005` acked; [6/7] at least one `0x0205` record

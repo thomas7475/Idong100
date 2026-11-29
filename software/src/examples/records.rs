@@ -32,6 +32,15 @@
 //!   7. the RECORD LOOP: `--frames N` blob reads at ~35 ms cadence,
 //!      each decoded (frame counter + code byte) and dumped raw.
 //!
+//! Turn 53: the idle BARE-ACK form is accepted. The T15 bench hit
+//! `protocol error: unexpected frame type 517 (expected 517)` - the
+//! device answered an idle `0x0205` poll with a same-cmd frame whose
+//! reply flag is CLEAR; the strict reader rejected its own expected
+//! type and dropped the bytes. The reader now accepts any same-cmd
+//! frame on the blob poll, decodes what is there, and the raw bytes
+//! land in the outdir so the idle form's flags/body finally get seen
+//! (cap3/cap7 have none of it - the vendor does not poll `0x0205`
+//! while no app consumes).
 //! The verdict ladder if [5/7] stays silent on a Gen-2 unit: the vendor
 //! answered 0x0205 only while an app was actively consuming data (the
 //! ThirdLens capture) - rerun with a video session up (T16: the A/B),
@@ -206,18 +215,21 @@ fn main() {
         match session.poll_stream_raw() {
             Ok((state, record)) => {
                 let fresh = last_frame_no.map(|p| state.frame_no != p).unwrap_or(true);
+                let bare = record.len() < 34 + 6;
                 println!(
-                    "      blob {i:3}: frame {:6} code 0x{:02X}{} aux {}",
+                    "      blob {i:3}: frame {:6} code 0x{:02X}{} aux {} ({} B{})",
                     state.frame_no,
-                    state.aux[0],
+                    state.code,
                     if state.new_frame { " (NEW)" } else { "" },
-                    hex_head(&state.aux)
+                    hex_head(&state.aux),
+                    record.len(),
+                    if bare { ", idle bare-ack form" } else { "" }
                 );
                 if fresh && state.new_frame {
                     nonempty += 1;
                 }
                 if i <= 3 || state.new_frame {
-                    println!("            {}", hex_head(&record[..32]));
+                    println!("            {}", hex_head(&record[..record.len().min(32)]));
                 }
                 let _ = std::fs::write(
                     std::path::Path::new(&outdir).join(format!("blob-{i:03}.bin")),
@@ -247,17 +259,19 @@ fn main() {
             "PARTIAL: {records_seen}/{frames} blob records answered, {nonempty} with fresh data."
         );
         if nonempty == 0 {
-            println!("All replies carry code 0x00 (no new frame): the device-side");
-            println!("pipeline is not producing data. The vendor only saw live 0x0205");
-            println!("records while an app was consuming them (the ThirdLens capture)");
+            println!("Every reply carries code 0x00 or the idle bare-ack form (reply");
+            println!("flag clear, turn 53): the record plane is ANSWERING but the");
+            println!("device-side pipeline is not producing data. The vendor only");
+            println!("polled 0x0205 itself while an app consumed the records (the");
+            println!("ThirdLens capture; cap7's idle steady state has none at all)");
             println!("- T16 is the A/B with a video session running at the same time.");
         }
     } else {
         println!("FAIL: no blob record answered after GET_CAL_INFO_START.");
-        println!("The vendor's own steady state also gets bare acks while no game");
-        println!("runs (cap7) - rerun with the sensor freshly flashed and, for the");
-        println!("A/B, with a video session up (T16). The Gen-1 plane remains");
-        println!("available with --ens.");
+        println!("(corrected cap7 fact, turn 53: the vendor's idle steady state");
+        println!("sends NO 0x0205 at all - 0x000d+0x040f pairs + 0x0005 only. The");
+        println!("T16 A/B is the blob read with a video session running at the");
+        println!("same time. The Gen-1 plane remains available with --ens.)");
     }
 }
 

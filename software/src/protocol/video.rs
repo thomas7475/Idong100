@@ -634,6 +634,10 @@ impl ProbeCommit {
 pub struct StreamPollState {
     /// A new video frame is available (reply code 0x04).
     pub new_frame: bool,
+    /// The reply code byte (body[1]): 0x04 = a new frame is ready,
+    /// 0x00 = none. 0 when the body is too short to carry one (the
+    /// idle bare-ack form - [`Self::parse_lenient`]).
+    pub code: u8,
     /// Video frame counter (LE u32 at reply body +2) - advances by 1 per
     /// new frame while streaming (~30 Hz in the capture).
     pub frame_no: u32,
@@ -660,7 +664,30 @@ impl StreamPollState {
         aux.copy_from_slice(&body[6..10]);
         let mut trailer = [0u8; 8];
         trailer.copy_from_slice(&body[26..34]);
-        Ok(StreamPollState { new_frame, frame_no, aux, trailer })
+        Ok(StreamPollState { new_frame, code: body[1], frame_no, aux, trailer })
+    }
+
+    /// Lenient parse for the idle bare-ack form (T15, turn 53): the
+    /// frame came back with the right cmd but the reply flag CLEAR and
+    /// a body cap3/cap7 never show (the vendor does not poll `0x0205`
+    /// while no app consumes). Decode whatever is there; the missing
+    /// fields stay default and the caller keeps the raw frame bytes
+    /// for the dump.
+    pub fn parse_lenient(body: &[u8]) -> StreamPollState {
+        match Self::parse(body) {
+            Ok(s) => s,
+            Err(_) => StreamPollState {
+                new_frame: body.len() >= 2 && body[1] == 0x04,
+                code: if body.len() >= 2 { body[1] } else { 0 },
+                frame_no: if body.len() >= 6 {
+                    u32::from_le_bytes([body[2], body[3], body[4], body[5]])
+                } else {
+                    0
+                },
+                aux: [0u8; 4],
+                trailer: [0u8; 8],
+            },
+        }
     }
 }
 
