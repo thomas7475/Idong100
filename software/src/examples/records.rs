@@ -1,9 +1,10 @@
-//! P3 marker-record bench - T12/T13/T14/T15 (turns 46/49/50/51).
+//! P3 marker-record bench - T12/T13/T14/T15/T16 (turns 46/49/50/51/54).
 //!
 //! `cargo run --features usb --example records`
 //! `cargo run --features usb --example records -- --cmos`
 //! `cargo run --features usb --example records -- --cmos --frames 10`
 //! `cargo run --features usb --example records -- --cmos --frames 10 --out recdir`
+//! `cargo run --features usb --example records -- --cmos --frames 10 --video`
 //!
 //! What this does on the REAL sensor:
 //!   1. enumerate - runtime device 0471:2500 must be present
@@ -31,6 +32,14 @@
 //!   6. the verdict: records seen (ALIVE) or silence (the ladder below)
 //!   7. the RECORD LOOP: `--frames N` blob reads at ~35 ms cadence,
 //!      each decoded (frame counter + code byte) and dumped raw.
+//!   8. T16 (`--video`): the A/B - the same blob reads once IDLE, then
+//!      with a LIVE video session on uvcvideo's node, in ONE interleaved
+//!      loop (poll `0x0205`, drain the ready video frames, sleep to the
+//!      35-ms cadence - the vendor runs a data thread beside the video
+//!      app; the device sees frames consumed and the blob poll in some
+//!      order either way). Phase A dumps land as `blob-idle-*.bin`,
+//!      phase B as `blob-video-*.bin`; `--device PATH` picks the node
+//!      (default: the sysfs auto-match of the video example).
 //!
 //! Turn 53: the idle BARE-ACK form is accepted. The T15 bench hit
 //! `protocol error: unexpected frame type 517 (expected 517)` - the
@@ -41,11 +50,20 @@
 //! land in the outdir so the idle form's flags/body finally get seen
 //! (cap3/cap7 have none of it - the vendor does not poll `0x0205`
 //! while no app consumes).
-//! The verdict ladder if [5/7] stays silent on a Gen-2 unit: the vendor
-//! answered 0x0205 only while an app was actively consuming data (the
-//! ThirdLens capture) - rerun with a video session up (T16: the A/B),
-//! and if still silent the blob payload gates (StereoCameraBridge /
-//! classifier state) are the next decode.
+//! Turn 54: the rerun landed the idle form's first bytes anywhere - 10/10
+//! reads answered with a FULL 64-B record (not short), reply flag clear,
+//! code `0x00`, every byte past the frame counter ZERO, and the LE-u32
+//! field at body+2 advancing `+0x100 PER POLL` (0, 256, ..., 2304),
+//! deterministic across two runs on two fresh landings. That field is
+//! the VIDEO frame counter in the streaming form, so the idle form uses
+//! it differently (poll counter? blob cursor? - the open decode); the
+//! bench now prints the per-poll delta plus an all-zero-payload marker.
+//!
+//! The verdict ladder now: the plane ANSWERS at idle (the turn-54 idle
+//! form above); T16 decides whether the records follow the video session
+//! (fresh code-04 records under video) or stay idle even then - in that
+//! case the blob payload gates (StereoCameraBridge / classifier state)
+//! are the next decode.
 
 #[cfg(feature = "usb")]
 fn main() {
@@ -72,6 +90,8 @@ fn main() {
     let ens_plane = args.iter().any(|a| a == "--ens");
     let no_ldr = args.iter().any(|a| a == "--no-ldr");
     let no_match = args.iter().any(|a| a == "--no-match");
+    let video = args.iter().any(|a| a == "--video");
+    let device = flag_value(&args, "--device");
 
     println!("[1/7] enumerate");
     let devices = idong::list_devices();
@@ -205,46 +225,18 @@ fn main() {
         return;
     }
 
+    // T16 (--video, turn 54): the A/B replaces the plain idle loop on
+    // Linux; the plain [6/7] below stays byte-for-byte the T15 bench.
+    if video && t16_video_or_notice(&mut session, frames, &outdir, &device) {
+        return;
+    }
+
     println!();
     println!("[6/7] blob reads: {} records @ ~35 ms (the USBComFPS cadence)", frames.max(5));
     let _ = std::fs::create_dir_all(&outdir);
-    let mut records_seen = 0usize;
-    let mut nonempty = 0usize;
-    let mut last_frame_no: Option<u32> = None;
-    for i in 1..=frames {
-        match session.poll_stream_raw() {
-            Ok((state, record)) => {
-                let fresh = last_frame_no.map(|p| state.frame_no != p).unwrap_or(true);
-                let bare = record.len() < 34 + 6;
-                println!(
-                    "      blob {i:3}: frame {:6} code 0x{:02X}{} aux {} ({} B{})",
-                    state.frame_no,
-                    state.code,
-                    if state.new_frame { " (NEW)" } else { "" },
-                    hex_head(&state.aux),
-                    record.len(),
-                    if bare { ", idle bare-ack form" } else { "" }
-                );
-                if fresh && state.new_frame {
-                    nonempty += 1;
-                }
-                if i <= 3 || state.new_frame {
-                    println!("            {}", hex_head(&record[..record.len().min(32)]));
-                }
-                let _ = std::fs::write(
-                    std::path::Path::new(&outdir).join(format!("blob-{i:03}.bin")),
-                    &record,
-                );
-                last_frame_no = Some(state.frame_no);
-                records_seen += 1;
-            }
-            Err(e) => {
-                println!("      blob {i}: {e}");
-                break;
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(35));
-    }
+    let tally = blob_poll_phase(&mut session, frames, &outdir, "blob", None);
+    let records_seen = tally.answered;
+    let nonempty = tally.fresh;
 
     println!();
     if records_seen == frames && nonempty > 0 {
@@ -272,6 +264,382 @@ fn main() {
         println!("sends NO 0x0205 at all - 0x000d+0x040f pairs + 0x0005 only. The");
         println!("T16 A/B is the blob read with a video session running at the");
         println!("same time. The Gen-1 plane remains available with --ens.)");
+    }
+}
+
+// ---- the blob-poll loop (T15 shape + the turn-54 delta/zero markers) ----
+
+/// One phase's blob-read tally (used by the plain [6/7] verdict and the
+/// T16 A/B comparison).
+#[cfg(feature = "usb")]
+struct PhaseTally {
+    /// Polls answered (any same-cmd frame, lenient reader).
+    answered: usize,
+    /// Polls whose frame counter CHANGED and the code byte said NEW
+    /// (0x04) - the "records are flowing" count.
+    fresh: usize,
+    /// Short records (the bare-ack form, < 40 B).
+    bare: usize,
+    /// Records whose every byte past the frame counter is zero (the
+    /// turn-54 idle signature).
+    zero_payload: usize,
+    /// The distinct frame-counter deltas between consecutive answered
+    /// polls (the T15 rerun showed +0x100 per poll at idle).
+    deltas: std::collections::BTreeSet<u32>,
+}
+
+/// `polls` blob reads at ~35 ms cadence, each decoded (frame counter +
+/// per-poll delta + code byte) and dumped raw as `<prefix>-NNN.bin`.
+/// `between` runs after every poll - the T16 video phase drains the
+/// ready video frames there, keeping ONE interleaved loop.
+#[cfg(feature = "usb")]
+fn blob_poll_phase(
+    session: &mut idong::Session,
+    polls: usize,
+    outdir: &str,
+    prefix: &str,
+    mut between: Option<&mut dyn FnMut()>,
+) -> PhaseTally {
+    let mut tally = PhaseTally {
+        answered: 0,
+        fresh: 0,
+        bare: 0,
+        zero_payload: 0,
+        deltas: std::collections::BTreeSet::new(),
+    };
+    let mut last_frame_no: Option<u32> = None;
+    for i in 1..=polls {
+        match session.poll_stream_raw() {
+            Ok((state, record)) => {
+                let fresh = last_frame_no.map(|p| state.frame_no != p).unwrap_or(true);
+                let bare = record.len() < 34 + 6;
+                // turn 54: the observed idle form is a FULL 64-B record
+                // with every byte past the frame counter zero - name it.
+                let zero_payload = record.len() > 12 && record[12..].iter().all(|&b| b == 0);
+                let delta = match last_frame_no {
+                    Some(p) => format!(" (+{})", state.frame_no.wrapping_sub(p)),
+                    None => String::new(),
+                };
+                println!(
+                    "      blob {i:3}: frame {:6}{} code 0x{:02X}{} aux {} ({} B{}){}",
+                    state.frame_no,
+                    delta,
+                    state.code,
+                    if state.new_frame { " (NEW)" } else { "" },
+                    hex_head(&state.aux),
+                    record.len(),
+                    if bare { ", idle bare-ack form" } else { "" },
+                    if zero_payload { ", payload all-zero" } else { "" },
+                );
+                if i <= 3 || state.new_frame {
+                    println!("            {}", hex_head(&record[..record.len().min(32)]));
+                }
+                let _ = std::fs::write(
+                    std::path::Path::new(&outdir).join(format!("{prefix}-{i:03}.bin")),
+                    &record,
+                );
+                if fresh && state.new_frame {
+                    tally.fresh += 1;
+                }
+                if bare {
+                    tally.bare += 1;
+                }
+                if zero_payload {
+                    tally.zero_payload += 1;
+                }
+                if let Some(p) = last_frame_no {
+                    tally.deltas.insert(state.frame_no.wrapping_sub(p));
+                }
+                last_frame_no = Some(state.frame_no);
+                tally.answered += 1;
+            }
+            Err(e) => {
+                println!("      blob {i}: {e}");
+                break;
+            }
+        }
+        if let Some(b) = &mut between {
+            b();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    tally
+}
+
+// ---- T16: the A/B with a live video session (turn 54) ----
+
+/// The T16 dispatcher: on Linux this runs the real A/B (`--video`) and
+/// returns true; elsewhere it explains why not and returns false so the
+/// plain idle reads follow.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+fn t16_video_or_notice(
+    session: &mut idong::Session,
+    frames: usize,
+    outdir: &str,
+    device: &str,
+) -> bool {
+    t16_ab(session, frames, outdir, (!device.is_empty()).then_some(device));
+    true
+}
+
+#[cfg(not(all(feature = "usb", target_os = "linux")))]
+fn t16_video_or_notice(
+    _session: &mut idong::Session,
+    _frames: usize,
+    _outdir: &str,
+    _device: &str,
+) -> bool {
+    println!("[6/7] --video: the T16 A/B needs Linux (uvcvideo) - the idle reads follow");
+    false
+}
+
+/// The T16 A/B (turn 54): phase A = idle blob reads (the turn-54 idle
+/// form expected), phase B = the SAME reads with a live video session -
+/// one interleaved loop, the video frames drained between the polls.
+/// The verdict names the branch: records follow the video session, or
+/// the pipeline stays idle even under load (the blob payload gates are
+/// the next decode), or the plane goes silent mid-video.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+fn t16_ab(session: &mut idong::Session, polls: usize, outdir: &str, device: Option<&str>) {
+    use std::time::{Duration, Instant};
+
+    use t16_video::VideoCompanion;
+
+    let polls = polls.max(1);
+    println!();
+    println!("[6/7] T16 A/B: {polls} idle blob reads, then {polls} under a live video session");
+    println!("      (the turn-54 idle form: 64 B, reply flag clear, code 0x00, the LE-u32");
+    println!("      field +0x100 per poll; the vendor's data thread polls this plane at");
+    println!("      35 Hz while the app consumes the video frames)");
+
+    println!("      phase A - idle (the baseline, blob-idle-*.bin)");
+    let idle = blob_poll_phase(session, polls, outdir, "blob-idle", None);
+
+    println!();
+    println!("      phase B - the video session (blob-video-*.bin)");
+    let mut vid = match VideoCompanion::start(device) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("      FAIL: video setup: {e}");
+            println!("      (the A/B needs live video; phase A above is the idle baseline)");
+            std::process::exit(2);
+        }
+    };
+    // the video must be LIVE before phase B counts as "under video"
+    let t0 = Instant::now();
+    loop {
+        if let Err(e) = vid.drain(200) {
+            println!("      FAIL: DQBUF: {e} - no A/B without the stream");
+            vid.stop();
+            std::process::exit(2);
+        }
+        if vid.frames >= 3 || t0.elapsed() > Duration::from_secs(3) {
+            break;
+        }
+    }
+    if vid.frames == 0 {
+        println!("      FAIL: STREAMON ok but no video frame within 3 s (dmesg | tail -50)");
+        vid.stop();
+        std::process::exit(2);
+    }
+    println!(
+        "      video is live: {} frame(s) in {:.1} s - the A/B reads start",
+        vid.frames,
+        t0.elapsed().as_secs_f32()
+    );
+
+    let vid_before = vid.frames;
+    let video = {
+        let mut between = || {
+            let _ = vid.drain(0);
+        };
+        blob_poll_phase(session, polls, outdir, "blob-video", Some(&mut between))
+    };
+    let consumed = vid.frames - vid_before;
+    vid.stop();
+
+    println!();
+    println!(
+        "[7/7] T16 verdict (the A/B, {polls} reads per phase, {consumed} video frames consumed)"
+    );
+    println!(
+        "      idle : {}/{} answered ({} bare, {} all-zero), {} fresh (code 04), deltas {:?}",
+        idle.answered, polls, idle.bare, idle.zero_payload, idle.fresh, idle.deltas
+    );
+    println!(
+        "      video: {}/{} answered ({} bare, {} all-zero), {} fresh, deltas {:?}",
+        video.answered, polls, video.bare, video.zero_payload, video.fresh, video.deltas
+    );
+
+    if video.fresh > 0 && idle.fresh == 0 {
+        println!();
+        println!("PASS: the record plane is frame-coupled to the video session - fresh blob");
+        println!("records only while video frames are consumed. The blob payload layout");
+        println!("(the bytes beyond the frame counter) is the next decode target - pair");
+        println!("the blob-video-*.bin dumps with the classifying.dll input model.");
+    } else if video.answered == polls && video.fresh == 0 {
+        println!();
+        println!("PARTIAL: the plane answers under video but the pipeline still produces");
+        println!(no records. The vendor only saw records while an app CONSUMED them (the");
+        println!("ThirdLens capture: 2,963 exchanges under load, zero idle), so the gate");
+        println!("is device-side: the blob payload gates (StereoCameraBridge / the");
+        println!("classifier state behind GetADataFromUSB) are the next decode.");
+        if !video.deltas.is_empty() && video.deltas != idle.deltas {
+            println!();
+            println!(
+                "      NOTE: the reply form changed under video - frame_no deltas {:?}",
+                idle.deltas
+            );
+            println!("      idle -> {:?} video - the counter switched forms.", video.deltas);
+        }
+    } else if video.answered == 0 {
+        println!();
+        println!("PARTIAL: 0x0205 went silent under the video session (0/{polls} answered).");
+        println!("      That matches the turn-42..47 in-stream polls (never completed");
+        println!("      mid-stream) - rerun once on a fresh landing to tell a mid-A/B");
+        println!("      self-reboot from a real gate.");
+    } else {
+        println!();
+        println!(
+            "PARTIAL: {}/{} answered under video - a mid-phase form change or a",
+            video.answered, polls
+        );
+        println!(
+            "      self-reboot; send the output (the blob-video-*.bin dumps carry the bytes)."
+        );
+    }
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+mod t16_video {
+    //! The T16 video companion: open uvcvideo's node, negotiate the
+    //! 640x480 format, STREAMON, and CONSUME frames (DQBUF + immediate
+    //! QBUF) on the CALLER's thread - the records bench interleaves the
+    //! blob polls with the frame drains in ONE loop (the vendor runs a
+    //! 35-Hz data thread beside the video app; the device only sees
+    //! frames being consumed and the blob poll, in whatever order).
+
+    use std::io;
+    use std::path::PathBuf;
+
+    use idong::protocol::{PID_RUNTIME, VID};
+    use idong::transport::v4l2::{fourcc_str, sensor_nodes, sensor_usb_ports, video_nodes};
+    use idong::transport::v4l2_stream::{uapi, V4l2Dev};
+
+    /// The video side of the A/B (uvcvideo's node, mmap streaming) -
+    /// the setup report is printed by [`Self::start`]; the bench only
+    /// needs the frame count afterwards.
+    pub struct VideoCompanion {
+        dev: V4l2Dev,
+        /// Frames consumed since start (DQBUF arrivals).
+        pub frames: u32,
+    }
+
+    fn cstr(b: &[u8]) -> String {
+        String::from_utf8_lossy(b).trim_end_matches('\0').to_string()
+    }
+
+    /// The auto-match of the video example: /dev/video* nodes tied to
+    /// the 0471:2500 runtime, then the one that can actually capture.
+    fn pick_node(device: Option<&str>) -> Result<PathBuf, String> {
+        if let Some(d) = device {
+            return Ok(PathBuf::from(d));
+        }
+        let nodes = video_nodes();
+        if nodes.is_empty() {
+            return Err("no /dev/video* nodes at all (uvcvideo did not bind)".into());
+        }
+        let ports = sensor_usb_ports(VID, PID_RUNTIME);
+        let hits = sensor_nodes(&nodes, &ports);
+        match hits.len() {
+            1 => Ok(hits[0].dev.clone()),
+            0 => Err(
+                "no /dev/video* node matched the sensor (self-reboot landing? rerun on a fresh runtime)"
+                    .into(),
+            ),
+            _ => {
+                for n in &hits {
+                    if let Ok(d) = V4l2Dev::open(&n.dev) {
+                        if d.is_capture() {
+                            return Ok(n.dev.clone());
+                        }
+                    }
+                }
+                Err("several nodes matched but none can capture - pass --device /dev/videoN".into())
+            }
+        }
+    }
+
+    impl VideoCompanion {
+        /// Open, negotiate 640x480 (the vendor commit), REQBUFS 4 +
+        /// mmap + queue, STREAMON. `Err` = the A/B cannot run (the
+        /// message says why).
+        pub fn start(device: Option<&str>) -> Result<VideoCompanion, String> {
+            let node = pick_node(device)?;
+            let mut dev =
+                V4l2Dev::open(&node).map_err(|e| format!("open {}: {e}", node.display()))?;
+            let c = dev.caps();
+            let driver = cstr(&c.driver);
+            if !dev.is_capture() {
+                return Err(format!("{} (driver {driver}) is not a capture node", node.display()));
+            }
+            if dev.device_caps() & uapi::CAP_STREAMING == 0 {
+                return Err("the node has no mmap streaming I/O".into());
+            }
+            let mut pix = dev.get_format().map_err(|e| format!("G_FMT: {e}"))?;
+            if pix.width != 640 || pix.height != 480 {
+                pix.width = 640;
+                pix.height = 480;
+                pix = dev.set_format(pix).map_err(|e| format!("S_FMT: {e}"))?;
+            }
+            let fmt = format!(
+                "{}x{} {} bpl {} size {}",
+                pix.width,
+                pix.height,
+                fourcc_str(pix.pixelformat),
+                pix.bytesperline,
+                pix.sizeimage
+            );
+            let nbufs = dev
+                .request_buffers(4)
+                .map_err(|e| format!("REQBUFS: {e} (another process streaming from the node?)"))?;
+            for i in 0..nbufs {
+                dev.map_buffer(i).map_err(|e| format!("mmap buffer {i}: {e}"))?;
+                dev.queue(i).map_err(|e| format!("QBUF {i}: {e}"))?;
+            }
+            dev.stream_on().map_err(|e| {
+                format!("STREAMON: {e} (dmesg | tail -50 tells the alt-setting story)")
+            })?;
+            println!("      video node {} (driver {}, {})", node.display(), driver, fmt);
+            println!(
+                "      PASS: STREAMON ({} mmap buffers) - frames flow while the A/B polls",
+                nbufs
+            );
+            Ok(VideoCompanion { dev, frames: 0 })
+        }
+
+        /// Consume whatever is ready: DQBUF + immediate QBUF, every
+        /// arrival counted (`timeout_ms` 0 = the between-polls drain,
+        /// bounded so a flood cannot pin the loop).
+        pub fn drain(&mut self, timeout_ms: i32) -> io::Result<u32> {
+            let mut got = 0u32;
+            while got < 8 {
+                match self.dev.dq(timeout_ms)? {
+                    Some((idx, _bytesused, _seq, _ts)) => {
+                        self.dev.queue(idx)?;
+                        self.frames += 1;
+                        got += 1;
+                    }
+                    None => break,
+                }
+            }
+            Ok(got)
+        }
+
+        /// STREAMOFF (the V4l2Dev drop finishes the teardown).
+        pub fn stop(mut self) {
+            self.dev.stream_off();
+        }
     }
 }
 
