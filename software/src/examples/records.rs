@@ -480,7 +480,7 @@ fn t16_ab(session: &mut idong::Session, polls: usize, outdir: &str, device: Opti
     } else if video.answered == polls && video.fresh == 0 {
         println!();
         println!("PARTIAL: the plane answers under video but the pipeline still produces");
-        println!(no records. The vendor only saw records while an app CONSUMED them (the");
+        println!("no records. The vendor only saw records while an app CONSUMED them (the");
         println!("ThirdLens capture: 2,963 exchanges under load, zero idle), so the gate");
         println!("is device-side: the blob payload gates (StereoCameraBridge / the");
         println!("classifier state behind GetADataFromUSB) are the next decode.");
