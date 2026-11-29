@@ -1,0 +1,491 @@
+### 0x4de0 @ RVA 0x4de0  
+00004de0  55                   push ebp
+00004de1  8bec                 mov ebp, esp
+00004de3  83ec1c               sub esp, 0x1c
+00004de6  894de8               mov dword ptr [ebp - 0x18], ecx
+00004de9  668b4510             mov ax, word ptr [ebp + 0x10]
+00004ded  668945f0             mov word ptr [ebp - 0x10], ax
+00004df1  66c745f80000         mov word ptr [ebp - 8], 0
+00004df7  66c745fc0000         mov word ptr [ebp - 4], 0
+00004dfd  0fb74df0             movzx ecx, word ptr [ebp - 0x10]
+00004e01  0fb755f8             movzx edx, word ptr [ebp - 8]
+00004e05  2bca                 sub ecx, edx
+00004e07  66894dec             mov word ptr [ebp - 0x14], cx
+00004e0b  0fb745ec             movzx eax, word ptr [ebp - 0x14]
+00004e0f  83f838               cmp eax, 0x38
+00004e12  7e09                 jle 0x10004e1d
+00004e14  c745e438000000       mov dword ptr [ebp - 0x1c], 0x38
+00004e1b  eb07                 jmp 0x10004e24  ; ->0x4e24
+00004e1d  0fb74dec             movzx ecx, word ptr [ebp - 0x14]
+00004e21  894de4               mov dword ptr [ebp - 0x1c], ecx
+00004e24  668b55e4             mov dx, word ptr [ebp - 0x1c]
+00004e28  668955fc             mov word ptr [ebp - 4], dx
+00004e2c  0fb745fc             movzx eax, word ptr [ebp - 4]
+00004e30  50                   push eax
+00004e31  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004e35  034d0c               add ecx, dword ptr [ebp + 0xc]
+00004e38  51                   push ecx
+00004e39  8b55e8               mov edx, dword ptr [ebp - 0x18]
+00004e3c  81c210010000         add edx, 0x110
+00004e42  52                   push edx
+00004e43  e8b2d2ffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+00004e48  83c40c               add esp, 0xc
+00004e4b  6a08                 push 8
+00004e4d  0fb745fc             movzx eax, word ptr [ebp - 4]
+00004e51  83c008               add eax, 8
+00004e54  50                   push eax
+00004e55  6a01                 push 1
+00004e57  668b4dfc             mov cx, word ptr [ebp - 4]
+00004e5b  51                   push ecx
+00004e5c  6a00                 push 0
+00004e5e  8a5508               mov dl, byte ptr [ebp + 8]
+00004e61  52                   push edx
+00004e62  6a01                 push 1
+00004e64  6a04                 push 4
+00004e66  8b4de8               mov ecx, dword ptr [ebp - 0x18]
+00004e69  e832e2ffff           call 0x100030a0  ; ->0x30a0
+00004e6e  8945f4               mov dword ptr [ebp - 0xc], eax
+00004e71  837df401             cmp dword ptr [ebp - 0xc], 1
+00004e75  7405                 je 0x10004e7c
+00004e77  8b45f4               mov eax, dword ptr [ebp - 0xc]
+00004e7a  eb55                 jmp 0x10004ed1  ; ->0x4ed1
+00004e7c  0fb745fc             movzx eax, word ptr [ebp - 4]
+00004e80  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004e84  03c8                 add ecx, eax
+00004e86  66894df8             mov word ptr [ebp - 8], cx
+00004e8a  0fb755f8             movzx edx, word ptr [ebp - 8]
+00004e8e  81e207000080         and edx, 0x80000007
+00004e94  7905                 jns 0x10004e9b
+00004e96  4a                   dec edx
+00004e97  83caf8               or edx, 0xfffffff8
+00004e9a  42                   inc edx
+00004e9b  85d2                 test edx, edx
+00004e9d  751b                 jne 0x10004eba
+00004e9f  0fb745fc             movzx eax, word ptr [ebp - 4]
+00004ea3  50                   push eax
+00004ea4  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004ea8  51                   push ecx
+00004ea9  68a8880110           push 0x100188a8
+00004eae  8b55e8               mov edx, dword ptr [ebp - 0x18]
+00004eb1  52                   push edx
+00004eb2  e8a9edffff           call 0x10003c60  ; ->0x3c60
+00004eb7  83c410               add esp, 0x10
+00004eba  0fb745f0             movzx eax, word ptr [ebp - 0x10]
+00004ebe  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004ec2  2bc1                 sub eax, ecx
+00004ec4  85c0                 test eax, eax
+00004ec6  0f8f31ffffff         jg 0x10004dfd
+00004ecc  b807000000           mov eax, 7
+00004ed1  8be5                 mov esp, ebp
+00004ed3  5d                   pop ebp
+00004ed4  c20c00               ret 0xc
+
+### 0x4a90 @ RVA 0x4a90  
+00004a90  55                   push ebp
+00004a91  8bec                 mov ebp, esp
+00004a93  81ec9c000000         sub esp, 0x9c
+00004a99  a118000210           mov eax, dword ptr [0x10020018]
+00004a9e  33c5                 xor eax, ebp
+00004aa0  8945ec               mov dword ptr [ebp - 0x14], eax
+00004aa3  898d68ffffff         mov dword ptr [ebp - 0x98], ecx
+00004aa9  668b4510             mov ax, word ptr [ebp + 0x10]
+00004aad  66898578ffffff       mov word ptr [ebp - 0x88], ax
+00004ab4  66c745f40000         mov word ptr [ebp - 0xc], 0
+00004aba  66c745f80000         mov word ptr [ebp - 8], 0
+00004ac0  0fb78d78ffffff       movzx ecx, word ptr [ebp - 0x88]
+00004ac7  0fb755f4             movzx edx, word ptr [ebp - 0xc]
+00004acb  2bca                 sub ecx, edx
+00004acd  66898d70ffffff       mov word ptr [ebp - 0x90], cx
+00004ad4  0fb78570ffffff       movzx eax, word ptr [ebp - 0x90]
+00004adb  83f838               cmp eax, 0x38
+00004ade  7e0c                 jle 0x10004aec
+00004ae0  c78564ffffff38000000 mov dword ptr [ebp - 0x9c], 0x38
+00004aea  eb0d                 jmp 0x10004af9  ; ->0x4af9
+00004aec  0fb78d70ffffff       movzx ecx, word ptr [ebp - 0x90]
+00004af3  898d64ffffff         mov dword ptr [ebp - 0x9c], ecx
+00004af9  668b9564ffffff       mov dx, word ptr [ebp - 0x9c]
+00004b00  668955f8             mov word ptr [ebp - 8], dx
+00004b04  0fb745f8             movzx eax, word ptr [ebp - 8]
+00004b08  50                   push eax
+00004b09  0fb74df4             movzx ecx, word ptr [ebp - 0xc]
+00004b0d  034d0c               add ecx, dword ptr [ebp + 0xc]
+00004b10  51                   push ecx
+00004b11  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004b17  81c210010000         add edx, 0x110
+00004b1d  52                   push edx
+00004b1e  e8d7d5ffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+00004b23  83c40c               add esp, 0xc
+00004b26  0fb745f8             movzx eax, word ptr [ebp - 8]
+00004b2a  83c008               add eax, 8
+00004b2d  50                   push eax
+00004b2e  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004b32  83c108               add ecx, 8
+00004b35  51                   push ecx
+00004b36  6a01                 push 1
+00004b38  668b55f8             mov dx, word ptr [ebp - 8]
+00004b3c  52                   push edx
+00004b3d  6a00                 push 0
+00004b3f  8a4508               mov al, byte ptr [ebp + 8]
+00004b42  50                   push eax
+00004b43  6a02                 push 2
+00004b45  6a04                 push 4
+00004b47  8b8d68ffffff         mov ecx, dword ptr [ebp - 0x98]
+00004b4d  e84ee5ffff           call 0x100030a0  ; ->0x30a0
+00004b52  89857cffffff         mov dword ptr [ebp - 0x84], eax
+00004b58  83bd7cffffff01       cmp dword ptr [ebp - 0x84], 1
+00004b5f  740b                 je 0x10004b6c
+00004b61  8b857cffffff         mov eax, dword ptr [ebp - 0x84]
+00004b67  e95d020000           jmp 0x10004dc9  ; ->0x4dc9
+00004b6c  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004b70  51                   push ecx
+00004b71  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004b77  81c210050000         add edx, 0x510
+00004b7d  52                   push edx
+00004b7e  0fb745f4             movzx eax, word ptr [ebp - 0xc]
+00004b82  8b8d68ffffff         mov ecx, dword ptr [ebp - 0x98]
+00004b88  8d940108090000       lea edx, [ecx + eax + 0x908]
+00004b8f  52                   push edx
+00004b90  e865d5ffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+00004b95  83c40c               add esp, 0xc
+00004b98  0fb745f8             movzx eax, word ptr [ebp - 8]
+00004b9c  0fb74df4             movzx ecx, word ptr [ebp - 0xc]
+00004ba0  03c8                 add ecx, eax
+00004ba2  66894df4             mov word ptr [ebp - 0xc], cx
+00004ba6  0fb755f4             movzx edx, word ptr [ebp - 0xc]
+00004baa  81e207000080         and edx, 0x80000007
+00004bb0  7905                 jns 0x10004bb7
+00004bb2  4a                   dec edx
+00004bb3  83caf8               or edx, 0xfffffff8
+00004bb6  42                   inc edx
+00004bb7  85d2                 test edx, edx
+00004bb9  751e                 jne 0x10004bd9
+00004bbb  0fb745f8             movzx eax, word ptr [ebp - 8]
+00004bbf  50                   push eax
+00004bc0  0fb74df4             movzx ecx, word ptr [ebp - 0xc]
+00004bc4  51                   push ecx
+00004bc5  68cc880110           push 0x100188cc
+00004bca  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004bd0  52                   push edx
+00004bd1  e88af0ffff           call 0x10003c60  ; ->0x3c60
+00004bd6  83c410               add esp, 0x10
+00004bd9  0fb78578ffffff       movzx eax, word ptr [ebp - 0x88]
+00004be0  0fb74df4             movzx ecx, word ptr [ebp - 0xc]
+00004be4  2bc1                 sub eax, ecx
+00004be6  85c0                 test eax, eax
+00004be8  0f8fd2feffff         jg 0x10004ac0
+00004bee  c6458000             mov byte ptr [ebp - 0x80], 0
+00004bf2  6a63                 push 0x63
+00004bf4  6a00                 push 0
+00004bf6  8d5581               lea edx, [ebp - 0x7f]
+00004bf9  52                   push edx
+00004bfa  e8d1d3ffff           call 0x10001fd0  ; MSVCR80.dll!memset
+00004bff  83c40c               add esp, 0xc
+00004c02  c78574ffffff00000000 mov dword ptr [ebp - 0x8c], 0
+00004c0c  8b8568ffffff         mov eax, dword ptr [ebp - 0x98]
+00004c12  83b8a813040000       cmp dword ptr [eax + 0x413a8], 0
+00004c19  752a                 jne 0x10004c45  ; "j"  ; "j"
+00004c1b  6a00                 push 0
+00004c1d  8d8d74ffffff         lea ecx, [ebp - 0x8c]
+00004c23  51                   push ecx
+00004c24  8d5580               lea edx, [ebp - 0x80]
+00004c27  52                   push edx
+00004c28  68f0880110           push 0x100188f0  ; "Err.txt"  ; "Err.txt"
+00004c2d  68f8880110           push 0x100188f8  ; "Rolling_RW_0316_Cmos"  ; "Rolling_RW_0316_Cmos"
+00004c32  8b8d68ffffff         mov ecx, dword ptr [ebp - 0x98]
+00004c38  e8f3f7ffff           call 0x10004430  ; ->0x4430
+00004c3d  89857cffffff         mov dword ptr [ebp - 0x84], eax
+00004c43  eb28                 jmp 0x10004c6d  ; ->0x4c6d
+00004c45  6a00                 push 0
+00004c47  8d8574ffffff         lea eax, [ebp - 0x8c]
+00004c4d  50                   push eax
+00004c4e  8d4d80               lea ecx, [ebp - 0x80]
+00004c51  51                   push ecx
+00004c52  6810890110           push 0x10018910  ; "Err.txt"  ; "Err.txt"
+00004c57  6818890110           push 0x10018918  ; "Global_RW_0316_Cmos"  ; "Global_RW_0316_Cmos"
+00004c5c  8b8d68ffffff         mov ecx, dword ptr [ebp - 0x98]
+00004c62  e8c9f7ffff           call 0x10004430  ; ->0x4430
+00004c67  89857cffffff         mov dword ptr [ebp - 0x84], eax
+00004c6d  83bd7cffffff00       cmp dword ptr [ebp - 0x84], 0
+00004c74  7d0b                 jge 0x10004c81
+00004c76  8b857cffffff         mov eax, dword ptr [ebp - 0x84]
+00004c7c  e948010000           jmp 0x10004dc9  ; ->0x4dc9
+00004c81  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004c87  81c208090000         add edx, 0x908
+00004c8d  8955f0               mov dword ptr [ebp - 0x10], edx
+00004c90  8b4510               mov eax, dword ptr [ebp + 0x10]
+00004c93  d1e8                 shr eax, 1
+00004c95  8945fc               mov dword ptr [ebp - 4], eax
+00004c98  c7856cffffff00000000 mov dword ptr [ebp - 0x94], 0
+00004ca2  eb0f                 jmp 0x10004cb3  ; ->0x4cb3
+00004ca4  8b8d6cffffff         mov ecx, dword ptr [ebp - 0x94]
+00004caa  83c101               add ecx, 1
+00004cad  898d6cffffff         mov dword ptr [ebp - 0x94], ecx
+00004cb3  8b956cffffff         mov edx, dword ptr [ebp - 0x94]
+00004cb9  3b55fc               cmp edx, dword ptr [ebp - 4]
+00004cbc  0f8d02010000         jge 0x10004dc4
+00004cc2  8b45f0               mov eax, dword ptr [ebp - 0x10]
+00004cc5  0fb64801             movzx ecx, byte ptr [eax + 1]
+00004cc9  8b956cffffff         mov edx, dword ptr [ebp - 0x94]
+00004ccf  8b450c               mov eax, dword ptr [ebp + 0xc]
+00004cd2  0fb6545001           movzx edx, byte ptr [eax + edx*2 + 1]
+00004cd7  3bca                 cmp ecx, edx
+00004cd9  0f84d7000000         je 0x10004db6
+00004cdf  0fb64508             movzx eax, byte ptr [ebp + 8]
+00004ce3  83f802               cmp eax, 2
+00004ce6  7534                 jne 0x10004d1c
+00004ce8  8b4df0               mov ecx, dword ptr [ebp - 0x10]
+00004ceb  0fb65101             movzx edx, byte ptr [ecx + 1]
+00004cef  52                   push edx
+00004cf0  8b856cffffff         mov eax, dword ptr [ebp - 0x94]
+00004cf6  8b4d0c               mov ecx, dword ptr [ebp + 0xc]
+00004cf9  0fb6544101           movzx edx, byte ptr [ecx + eax*2 + 1]
+00004cfe  52                   push edx
+00004cff  8b45f0               mov eax, dword ptr [ebp - 0x10]
+00004d02  0fb608               movzx ecx, byte ptr [eax]
+00004d05  51                   push ecx
+00004d06  682c890110           push 0x1001892c
+00004d0b  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004d11  52                   push edx
+00004d12  e849efffff           call 0x10003c60  ; ->0x3c60
+00004d17  83c414               add esp, 0x14
+00004d1a  eb3b                 jmp 0x10004d57  ; ->0x4d57
+00004d1c  0fb64508             movzx eax, byte ptr [ebp + 8]
+00004d20  83f803               cmp eax, 3
+00004d23  7532                 jne 0x10004d57
+00004d25  8b4df0               mov ecx, dword ptr [ebp - 0x10]
+00004d28  0fb65101             movzx edx, byte ptr [ecx + 1]
+00004d2c  52                   push edx
+00004d2d  8b856cffffff         mov eax, dword ptr [ebp - 0x94]
+00004d33  8b4d0c               mov ecx, dword ptr [ebp + 0xc]
+00004d36  0fb6544101           movzx edx, byte ptr [ecx + eax*2 + 1]
+00004d3b  52                   push edx
+00004d3c  8b45f0               mov eax, dword ptr [ebp - 0x10]
+00004d3f  0fb608               movzx ecx, byte ptr [eax]
+00004d42  51                   push ecx
+00004d43  6860890110           push 0x10018960
+00004d48  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004d4e  52                   push edx
+00004d4f  e80cefffff           call 0x10003c60  ; ->0x3c60
+00004d54  83c414               add esp, 0x14
+00004d57  8b8574ffffff         mov eax, dword ptr [ebp - 0x8c]
+00004d5d  50                   push eax
+00004d5e  8d4d80               lea ecx, [ebp - 0x80]
+00004d61  51                   push ecx
+00004d62  8b55f0               mov edx, dword ptr [ebp - 0x10]
+00004d65  8a02                 mov al, byte ptr [edx]
+00004d67  50                   push eax
+00004d68  8b8d68ffffff         mov ecx, dword ptr [ebp - 0x98]
+00004d6e  e8fde5ffff           call 0x10003370  ; ->0x3370
+00004d73  0fb6c8               movzx ecx, al
+00004d76  85c9                 test ecx, ecx
+00004d78  753c                 jne 0x10004db6
+00004d7a  6894890110           push 0x10018994
+00004d7f  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004d85  52                   push edx
+00004d86  e8d5eeffff           call 0x10003c60  ; ->0x3c60
+00004d8b  83c408               add esp, 8
+00004d8e  0fb64508             movzx eax, byte ptr [ebp + 8]
+00004d92  33c9                 xor ecx, ecx
+00004d94  83f802               cmp eax, 2
+00004d97  0f95c1               setne cl
+00004d9a  51                   push ecx
+00004d9b  6898890110           push 0x10018998
+00004da0  8b9568ffffff         mov edx, dword ptr [ebp - 0x98]
+00004da6  52                   push edx
+00004da7  e8b4eeffff           call 0x10003c60  ; ->0x3c60
+00004dac  83c40c               add esp, 0xc
+00004daf  b813d9ffff           mov eax, 0xffffd913
+00004db4  eb13                 jmp 0x10004dc9  ; ->0x4dc9
+00004db6  8b45f0               mov eax, dword ptr [ebp - 0x10]
+00004db9  83c002               add eax, 2
+00004dbc  8945f0               mov dword ptr [ebp - 0x10], eax
+00004dbf  e9e0feffff           jmp 0x10004ca4  ; ->0x4ca4
+00004dc4  b808000000           mov eax, 8
+00004dc9  8b4dec               mov ecx, dword ptr [ebp - 0x14]
+00004dcc  33cd                 xor ecx, ebp
+00004dce  e8e8d1ffff           call 0x10001fbb  ; ->0x1fbb
+00004dd3  8be5                 mov esp, ebp
+00004dd5  5d                   pop ebp
+00004dd6  c20c00               ret 0xc
+
+### 0x4920 @ RVA 0x4920  
+00004920  55                   push ebp
+00004921  8bec                 mov ebp, esp
+00004923  83ec28               sub esp, 0x28
+00004926  894ddc               mov dword ptr [ebp - 0x24], ecx
+00004929  668b450c             mov ax, word ptr [ebp + 0xc]
+0000492d  668945ec             mov word ptr [ebp - 0x14], ax
+00004931  66c745f40000         mov word ptr [ebp - 0xc], 0
+00004937  66c745f80000         mov word ptr [ebp - 8], 0
+0000493d  0fb74dec             movzx ecx, word ptr [ebp - 0x14]
+00004941  0fb755f4             movzx edx, word ptr [ebp - 0xc]
+00004945  2bca                 sub ecx, edx
+00004947  66894de4             mov word ptr [ebp - 0x1c], cx
+0000494b  0fb745e4             movzx eax, word ptr [ebp - 0x1c]
+0000494f  83f808               cmp eax, 8
+00004952  7e09                 jle 0x1000495d
+00004954  c745d808000000       mov dword ptr [ebp - 0x28], 8
+0000495b  eb07                 jmp 0x10004964  ; ->0x4964
+0000495d  0fb74de4             movzx ecx, word ptr [ebp - 0x1c]
+00004961  894dd8               mov dword ptr [ebp - 0x28], ecx
+00004964  668b55d8             mov dx, word ptr [ebp - 0x28]
+00004968  668955f8             mov word ptr [ebp - 8], dx
+0000496c  0fb745f8             movzx eax, word ptr [ebp - 8]
+00004970  50                   push eax
+00004971  0fb74df4             movzx ecx, word ptr [ebp - 0xc]
+00004975  034d08               add ecx, dword ptr [ebp + 8]
+00004978  51                   push ecx
+00004979  8b55dc               mov edx, dword ptr [ebp - 0x24]
+0000497c  81c210010000         add edx, 0x110
+00004982  52                   push edx
+00004983  e872d7ffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+00004988  83c40c               add esp, 0xc
+0000498b  0fb745f8             movzx eax, word ptr [ebp - 8]
+0000498f  83c008               add eax, 8
+00004992  50                   push eax
+00004993  0fb74df8             movzx ecx, word ptr [ebp - 8]
+00004997  83c108               add ecx, 8
+0000499a  51                   push ecx
+0000499b  6a01                 push 1
+0000499d  668b55f8             mov dx, word ptr [ebp - 8]
+000049a1  52                   push edx
+000049a2  6a00                 push 0
+000049a4  6a00                 push 0
+000049a6  6a02                 push 2
+000049a8  6a03                 push 3
+000049aa  8b4ddc               mov ecx, dword ptr [ebp - 0x24]
+000049ad  e8eee6ffff           call 0x100030a0  ; ->0x30a0
+000049b2  8945f0               mov dword ptr [ebp - 0x10], eax
+000049b5  837df001             cmp dword ptr [ebp - 0x10], 1
+000049b9  7408                 je 0x100049c3
+000049bb  8b45f0               mov eax, dword ptr [ebp - 0x10]
+000049be  e9c3000000           jmp 0x10004a86  ; ->0x4a86
+000049c3  0fb745f8             movzx eax, word ptr [ebp - 8]
+000049c7  50                   push eax
+000049c8  8b4ddc               mov ecx, dword ptr [ebp - 0x24]
+000049cb  81c110050000         add ecx, 0x510
+000049d1  51                   push ecx
+000049d2  0fb755f4             movzx edx, word ptr [ebp - 0xc]
+000049d6  8b45dc               mov eax, dword ptr [ebp - 0x24]
+000049d9  8d8c1008090400       lea ecx, [eax + edx + 0x40908]
+000049e0  51                   push ecx
+000049e1  e814d7ffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+000049e6  83c40c               add esp, 0xc
+000049e9  0fb755f8             movzx edx, word ptr [ebp - 8]
+000049ed  0fb745f4             movzx eax, word ptr [ebp - 0xc]
+000049f1  03c2                 add eax, edx
+000049f3  668945f4             mov word ptr [ebp - 0xc], ax
+000049f7  0fb74dec             movzx ecx, word ptr [ebp - 0x14]
+000049fb  0fb755f4             movzx edx, word ptr [ebp - 0xc]
+000049ff  2bca                 sub ecx, edx
+00004a01  85c9                 test ecx, ecx
+00004a03  0f8f34ffffff         jg 0x1000493d
+00004a09  8b45dc               mov eax, dword ptr [ebp - 0x24]
+00004a0c  0508090400           add eax, 0x40908
+00004a11  8945e8               mov dword ptr [ebp - 0x18], eax
+00004a14  8b4d0c               mov ecx, dword ptr [ebp + 0xc]
+00004a17  d1e9                 shr ecx, 1
+00004a19  894dfc               mov dword ptr [ebp - 4], ecx
+00004a1c  c745e000000000       mov dword ptr [ebp - 0x20], 0
+00004a23  eb09                 jmp 0x10004a2e  ; ->0x4a2e
+00004a25  8b55e0               mov edx, dword ptr [ebp - 0x20]
+00004a28  83c201               add edx, 1
+00004a2b  8955e0               mov dword ptr [ebp - 0x20], edx
+00004a2e  8b45e0               mov eax, dword ptr [ebp - 0x20]
+00004a31  3b45fc               cmp eax, dword ptr [ebp - 4]
+00004a34  7d4b                 jge 0x10004a81
+00004a36  8b4de8               mov ecx, dword ptr [ebp - 0x18]
+00004a39  0fb65101             movzx edx, byte ptr [ecx + 1]
+00004a3d  52                   push edx
+00004a3e  8b45e8               mov eax, dword ptr [ebp - 0x18]
+00004a41  0fb608               movzx ecx, byte ptr [eax]
+00004a44  51                   push ecx
+00004a45  682c8a0110           push 0x10018a2c
+00004a4a  8b55dc               mov edx, dword ptr [ebp - 0x24]
+00004a4d  52                   push edx
+00004a4e  e80df2ffff           call 0x10003c60  ; ->0x3c60
+00004a53  83c410               add esp, 0x10
+00004a56  8b4508               mov eax, dword ptr [ebp + 8]
+00004a59  0fb608               movzx ecx, byte ptr [eax]
+00004a5c  8b55e8               mov edx, dword ptr [ebp - 0x18]
+00004a5f  0fb602               movzx eax, byte ptr [edx]
+00004a62  3bc8                 cmp ecx, eax
+00004a64  7407                 je 0x10004a6d
+00004a66  b825d9ffff           mov eax, 0xffffd925
+00004a6b  eb19                 jmp 0x10004a86  ; ->0x4a86
+00004a6d  8b4d08               mov ecx, dword ptr [ebp + 8]
+00004a70  83c102               add ecx, 2
+00004a73  894d08               mov dword ptr [ebp + 8], ecx
+00004a76  8b55e8               mov edx, dword ptr [ebp - 0x18]
+00004a79  83c202               add edx, 2
+00004a7c  8955e8               mov dword ptr [ebp - 0x18], edx
+00004a7f  eba4                 jmp 0x10004a25  ; ->0x4a25
+00004a81  b803000000           mov eax, 3
+00004a86  8be5                 mov esp, ebp
+00004a88  5d                   pop ebp
+00004a89  c20800               ret 8
+
+### 0x32a0 @ RVA 0x32a0  
+000032a0  55                   push ebp
+000032a1  8bec                 mov ebp, esp
+000032a3  83ec1c               sub esp, 0x1c
+000032a6  894de8               mov dword ptr [ebp - 0x18], ecx
+000032a9  668b450c             mov ax, word ptr [ebp + 0xc]
+000032ad  668945f0             mov word ptr [ebp - 0x10], ax
+000032b1  66c745f80000         mov word ptr [ebp - 8], 0
+000032b7  66c745fc0000         mov word ptr [ebp - 4], 0
+000032bd  0fb74df0             movzx ecx, word ptr [ebp - 0x10]
+000032c1  0fb755f8             movzx edx, word ptr [ebp - 8]
+000032c5  2bca                 sub ecx, edx
+000032c7  66894dec             mov word ptr [ebp - 0x14], cx
+000032cb  0fb745ec             movzx eax, word ptr [ebp - 0x14]
+000032cf  83f808               cmp eax, 8
+000032d2  7e09                 jle 0x100032dd
+000032d4  c745e408000000       mov dword ptr [ebp - 0x1c], 8
+000032db  eb07                 jmp 0x100032e4  ; ->0x32e4
+000032dd  0fb74dec             movzx ecx, word ptr [ebp - 0x14]
+000032e1  894de4               mov dword ptr [ebp - 0x1c], ecx
+000032e4  668b55e4             mov dx, word ptr [ebp - 0x1c]
+000032e8  668955fc             mov word ptr [ebp - 4], dx
+000032ec  0fb745fc             movzx eax, word ptr [ebp - 4]
+000032f0  50                   push eax
+000032f1  0fb74df8             movzx ecx, word ptr [ebp - 8]
+000032f5  034d08               add ecx, dword ptr [ebp + 8]
+000032f8  51                   push ecx
+000032f9  8b55e8               mov edx, dword ptr [ebp - 0x18]
+000032fc  81c210010000         add edx, 0x110
+00003302  52                   push edx
+00003303  e8f2edffff           call 0x100020fa  ; MSVCR80.dll!memcpy
+00003308  83c40c               add esp, 0xc
+0000330b  6a08                 push 8
+0000330d  0fb745fc             movzx eax, word ptr [ebp - 4]
+00003311  83c008               add eax, 8
+00003314  50                   push eax
+00003315  6a01                 push 1
+00003317  668b4dfc             mov cx, word ptr [ebp - 4]
+0000331b  51                   push ecx
+0000331c  6a00                 push 0
+0000331e  6a00                 push 0
+00003320  6a01                 push 1
+00003322  6a03                 push 3
+00003324  8b4de8               mov ecx, dword ptr [ebp - 0x18]
+00003327  e874fdffff           call 0x100030a0  ; ->0x30a0
+0000332c  8945f4               mov dword ptr [ebp - 0xc], eax
+0000332f  837df401             cmp dword ptr [ebp - 0xc], 1
+00003333  7405                 je 0x1000333a
+00003335  8b45f4               mov eax, dword ptr [ebp - 0xc]
+00003338  eb25                 jmp 0x1000335f  ; ->0x335f
+0000333a  0fb755fc             movzx edx, word ptr [ebp - 4]
+0000333e  0fb745f8             movzx eax, word ptr [ebp - 8]
+00003342  03c2                 add eax, edx
+00003344  668945f8             mov word ptr [ebp - 8], ax
+00003348  0fb74df0             movzx ecx, word ptr [ebp - 0x10]
+0000334c  0fb755f8             movzx edx, word ptr [ebp - 8]
+00003350  2bca                 sub ecx, edx
+00003352  85c9                 test ecx, ecx
+00003354  0f8f63ffffff         jg 0x100032bd
+0000335a  b804000000           mov eax, 4
+0000335f  8be5                 mov esp, ebp
+00003361  5d                   pop ebp
+00003362  c20800               ret 8
+

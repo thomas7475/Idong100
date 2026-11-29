@@ -642,14 +642,27 @@ flow in `records.rs`: probe -> hot start / cold start (the shipped,
 SHA-256-pinned ldr) -> the record handshake loop (`--no-ldr` keeps the
 old read-only T12 behavior, `--no-match` mirrors NeedHandleMatch=0).
 
-## FPGA bring-up (turn 50: `A_a_v4.4_BG0313.bit` - the missing step, decoded)
+## FPGA bring-up (turn 50: `A_a_v4.4_BG0313.bit` - decoded; **corrected turn 51: Gen-1 only**)
+
+> **Turn-51 correction up front**: the headline conclusion of this
+> section - "the vendor re-downloads the volatile bitstream on every
+> device open, and the missing download is why the record plane is
+> dead" - was WRONG for the captured unit. The unit is 2nd-generation
+> hardware; the vendor NEVER sends the bitstream to it (a platform-2
+> no-op returning success), the FPGA is configured from an on-board
+> PROM, and the T13/T14 record-plane silence has a different root: the
+> PU/OD EP 0x83/0x03 plane is Gen-1-only, while this unit serves its
+> marker records as 64-B `0x0205` blob reads on the session plane. The
+> wire decode below is correct and stays byte-pinned (with the DONE
+> frame corrected: flags byte 1 at +4, trailing word 0). See the
+> "Hardware platforms" + "Gen-2 blob records" sections below.
 
 The T13 bench failed at the cold machine's state 1 (`vendor -2: Rx
-DEVICE ID Msg Err`) with steps 1-3 PASS. Root cause, decoded this turn
-from xeyezHal.dll v2.6.0.6
-(`research/idong100/agents/22-turn50/FINDINGS.md`, artifacts +
-`research/scripts/dis50_hal.py`): **the driver never configured the
-FPGA**. The vendor chain (xEyeUSB `McuManager25::connect`, turn 33):
+DEVICE ID Msg Err`) with steps 1-3 PASS. Turn 50 attributed it to a
+missing FPGA configuration, decoded statically from xeyezHal.dll
+v2.6.0.6 (`research/idong100/agents/22-turn50/FINDINGS.md`, artifacts +
+`research/scripts/dis50_hal.py`). The chain (xEyeUSB
+`McuManager25::connect`, turn 33):
 
 ```
 GetPrivateProfileStringA("Config","BitFile", ... xEyeUsb.ini)   @0x5172
@@ -708,3 +721,148 @@ FpgaDownloadReport}` over `Transport`, the replay test
 vendor-chain pin over all 256 bytes, the four failure codes), and the
 records bench step [4/7] (`--no-fpga` skips, `--fpga-only` runs just
 the download). 166 tests green both feature states.
+
+## Hardware platforms (turn 51: the PID decode that settles T14)
+
+The T14 bench failed at [4/7] with a perfectly formed
+`FPGA_DOWNLOAD_START` (`7f 55 02 00 00 00 00 00`) meeting total
+silence - on a plane that had just answered the identity reads and
+the register tables. The root cause is a **hardware-generation
+dispatch** that runs through the entire vendor HAL:
+
+```
+xeyezHal.dll, every exported entry point:
+  0x17090(ecx = 0x100821f4)     # ensure the platform word is set
+    -> if unset: word = 0x16dd0()       # the PID-based auto-detect
+  0x17010(ecx = 0x100821f4)     # the getter
+    -> word 0        -> 0
+    -> word 1..3     -> PLATFORM 1
+    -> word >= 4     -> PLATFORM 2
+
+0x16dd0 (the detect):
+  UsbPlugDetect.dll!USBPlugInGetBuffer() -> the plug-in buffer
+  _strlwr() over buffer + pattern list
+  strstr("vid_0471&pid_2500") -> return 5
+  strstr("vid_0471&pid_2600") -> return 4
+  strstr("vid_0471&pid_2100") -> return 3
+  strstr("vid_0471&pid_0668") -> return 2
+  strstr("vid_0471&pid_0666") -> return 1
+  else                        -> 0
+```
+
+| USB PID | raw word | platform | vendor behaviour |
+|---|---|---|---|
+| 0471:0666 | 1 | **1** | full open machine @0x13b70: flash check, **bitstream download**, ChipIDVerify, CMOS_CFG, FPGA_CFG, lens/LED |
+| 0471:0668 | 2 | **1** | same |
+| 0471:2100 | 3 | **1** | same |
+| 0471:2600 (boot) | 4 | **2** | flow @0xaea0: version poll, flash-if-bootloader, LoadSetting + CmosInit + FpgaCfg register tables; **DownLoadFpga = no-op returning 1** (`mov eax, 1; ret` @0x14bdd) |
+| 0471:2500 (runtime) | 5 | **2** | same |
+
+The captured unit is **generation 2** - which falsifies three
+turn-50 conclusions at once:
+
+1. **The bitstream is never uploaded by the vendor to this unit.**
+   The wire proof (turn 51 re-decode of cap7 with the CORRECTED
+   USBPcap transfer code - `BULK = 3`, not 1; the turn-50
+   `pcap50_scan.py` had bulk and interrupt swapped, which produced
+   the "zero bulk-out" artifact): across THREE complete vendor
+   connect cycles (t=46/216/257) there is not one `7f 55 02 xx`
+   frame and not one bulk write above 64 B. The FPGA is configured
+   from an on-board PROM at power-up - which is why video streams on
+   our driver with no download at all (runs 7-14).
+2. **The `ens_code.ldr` cold machine and the whole PU/OD EP 0x83/0x03
+   record plane are generation-1 paths.** Zero traffic ever appeared
+   on 0x83/0x03 in any capture of this unit; T12's "VERDICT B" and
+   T13's state-1 silence were the 2619 firmware ignoring a plane it
+   does not implement.
+3. **The `0x0002` FPGA-download command is unknown to the 2619
+   session firmware** - hence the T14 silence. Not a frame bug (the
+   START decode is byte-exact; the DONE frame was wrong though, now
+   fixed: flags byte 1 at +4, trailing word 0).
+
+The ini keys are red herrings for this: `xEyeUsb.ini
+DevicePlatform = 2` / `SimPlatform = 2` are not even referenced by the
+engine DLLs ("SimPlatform" exists in none of them); the authoritative
+source is the PID table above. (`xEye.ini`, a different file, carries
+`DevicePlatform`/`LastDevicePlatform` for the PC-vs-console mode.)
+
+## The complete Gen-2 vendor connect, from the wire (turn 51, cap7)
+
+Three complete cycles observed (t=46.0-57.1, 216.0-228.7, 257+); every
+frame answered `7f 55 <cmd> 01 00 00 00`:
+
+```
+[device lands in the 0471:2600 bootloader]
+0x0008        version          -> "2600" (16-B reply)
+0x0101        begin {size BE = 0x53A3}
+335 raw 64-B blocks (the app_m8051_2611 image, no framing)
+0x0201        verify {0x8000, size} -> ack; whole image echoes back
+0x0301        key (COMMIT_KEY 8 B)
+0x0401        launch -> re-enumerates as 0471:2500
+
+[StartFlow @0xaea0, state 2 (version atoi 2619 = 0xa3b in 0xa3b..0xa41)]
+per CMOS sensor (index byte 2, then 3 - the frame byte at +4):
+  0x0004      CMOS_CFG_START  -> ack        (~1.2 s: the sensor settle)
+  0x0104 s=2 {00 38 + 56 B}    -> ack       } 30fps_Global_0316_Cmos.txt
+  0x0104 s=2 {00 18 + 24 B}    -> ack       } (80 B, both halves)
+  0x0204 s=2 {00 38 + 56 B}    -> 64-B echo } the readback
+  0x0204 s=2 {00 18 + 24 B}    -> 32-B echo }
+  0x0404      CMOS_CFG_END    -> ack
+0x0003        FPGA_CFG_START  -> ack
+0x0103 x6     {00 len + regs} -> acks      30fps_1/30fps_Global_blob_1LED.dat
+0x0203 x6                     -> echoes    (46 B: 5x8 + 1x6)
+0x0303        FPGA_CFG_END    -> ack
+0x0005        GET_CAL_INFO_START (GetBlobBegin @0x8870) -> ack
+0x0008        version -> "2619"
+[steady state: 0x000D + 0x040F pairs ~every 1.4 s; 0x0005 every ~10 s]
+```
+
+Table-file verification (extracted from `xeyez_Lobby.dat`, 7zz):
+`30fps_Global_0316_Cmos.txt` == our `CMOS_TABLE_56`+`CMOS_TABLE_24`
+byte-for-byte; `30fps_1/30fps_Global_blob_1LED.dat` (46 B) == our
+`CMOS_REG8_CHUNKS` byte-for-byte. The `xeyezHal.ini [Version2.6]`
+section names both files. The driver's pre-turn-51 register phase sent
+the same table BODIES but without the `0x0004`/`0x0404`/`0x0003`
+framing and only for ONE sensor - turn 51 corrected
+`RuntimeSession::init_cmos` to the full vendor shape (26 writes).
+
+The "poll cycle" decoded: the steady-state rotation
+(`0x0003, 0x0004, 0x0005, 0x000D, 0x0404, 0x040F`) is the vendor
+recovery loop re-sending bare fragments of the register-phase
+commands - FPGA_CFG_START, CMOS_CFG_START, GET_CAL_INFO_START, the
+device-state query (the p2 open's post-flash wait loop polls `0x000D`
+up to 20x1 s until the device reports state 5), CMOS_CFG_END, and the
+LED-family command.
+
+## Gen-2 blob records (turn 51: the marker plane of this unit)
+
+The generation-2 marker data flows on the SESSION plane (EP 0x02/0x82)
+as `0x0205` 64-B records - the command our driver previously knew as
+the "stream poll":
+
+```
+xeyezHal_GetBlobBegin (p2 impl @0x8870):
+  0x30a0(a=5, w=0)   = 7f 55 05 00 00 00 00 00   "GET_CAL_INFO_START"
+  -> registers the StereoCameraBridge blob consumer
+     (SetBlobFeatureMaxWidth; called by McuManager25::_InitBlobUpload)
+
+xeyezHal_GetBlobData / GetImageData (p2 impls @0x7c00-0x8500):
+  0x30a0(a=5, b=2, wlen=8, rlen=64) = 7f 55 05 02 00 00 00 00
+  -> the 64-B record: 7f 55 05 02 01 00 | 00 <code> <frame_no LE u32>
+     <aux 4> ... | trailer FF FF FF 00 1F 00 05/04 00
+     code 04 = a new frame is ready; 00 = no new frame
+```
+
+The vendor's data thread reads `0x0205` at `USBComFPS = 35`
+(xEyeUsb.ini); the turn-35 xEyeThirdLens capture saw 2,963 of them in
+120 s WITH live records (frame counter advancing), while the cap7
+steady state (lobby stuck, no game) got bare acks. Our benches'
+"0x0205 unanswered" was the same command on a device whose register
+phase had never completed and whose blob flow was never begun.
+
+Driver (turn 51): `RuntimeSession::{blob_begin, poll_stream,
+poll_stream_raw}` + `Session::{blob_begin, poll_stream_raw}`; the
+records bench T15 probes `0x0005` then reads `0x0205` records at the
+35 ms cadence, saving the raw 64-B dumps; the ENS/EP-0x83 plane stays
+available behind `--ens` for a Gen-1 unit, and the bitstream download
+behind `--fpga`.

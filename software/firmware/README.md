@@ -81,17 +81,21 @@ the wire of the test unit. The turn-32 captures never showed the `.bit` or
 `.ldr` on the wire - turn 49/50 explained why (both travel OUTSIDE the
 captured windows, so "never uploaded" was a capture blind spot, not a fact):
 
-- `ens_code.ldr` is the DSP's runtime loader upload on the record plane
-  (EP 0x83/0x03, PU/OD frames, `0xf790` state 2 - PROTOCOL.md "ENS
-  startup"); the driver uploads it too (`records -- --cmos`, T13/T14).
-- `A_a_v4.4_BG0313.bit` is the FPGA bitstream, downloaded on EVERY device
-  open over the session plane (EP 0x02/0x82) by `xeyezHal_StartFlow` step 3
-  (`DownLoadFpga` @0x10040: START -> QUERY_CFG -> announce{size BE} ->
-  the bit-reversed file in <=64 KiB raw writes -> END -> DONE) - turn 50
-  decode (PROTOCOL.md "FPGA bring-up", `research/idong100/agents/22-turn50/`).
-  The XC3S400A configuration is VOLATILE; the driver now downloads it too
-  (`records -- --cmos`, bench step [4/7]) - the captures never contained it
-  because they all started after `McuManager25::connect` had already run it.
+- `ens_code.ldr` is the DSP's runtime loader upload on the GEN-1 record
+  plane (EP 0x83/0x03, PU/OD frames, `0xf790` state 2 - PROTOCOL.md "ENS
+  startup"); the driver can replay it for a Gen-1 unit
+  (`records -- --cmos --ens`).
+- `A_a_v4.4_BG0313.bit` is the FPGA bitstream of the GEN-1 open flow
+  (session plane EP 0x02/0x82, `DownLoadFpga` @0x10040: START -> QUERY_CFG
+  -> announce{size BE} -> the bit-reversed file in <=64 KiB raw writes ->
+  END -> DONE; turn 50 decode, DONE frame corrected turn 51). **TURN 51:
+  the vendor NEVER sends it to this unit** - 0471:2600/2500 is
+  2nd-generation hardware and the platform dispatch (@0x14ba0) turns
+  `DownLoadFpga` into a no-op returning success; the FPGA is configured
+  from an on-board PROM (video streams with no host download, runs 7-14;
+  zero bitstream bytes across three complete vendor connect cycles in
+  cap7). The driver keeps the byte-exact replay for a Gen-1 unit
+  (`records -- --fpga`) and skips it on Gen-2, exactly like the vendor.
 
 ## The vendor's file map
 

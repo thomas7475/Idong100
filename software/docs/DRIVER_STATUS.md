@@ -1,5 +1,63 @@
 # DRIVER_STATUS.md - how far the Rust driver is, what is missing
 
+Turn 51, 2026-11-29. **T14 DECIDED, the platform decode settles the
+whole ladder: this unit is 2nd-GENERATION hardware, the vendor never
+downloads the bitstream to it, and the marker records flow as 64-B
+`0x0205` blob reads on the session plane - not the EP 0x83/0x03 PU/OD
+plane at all.** The T14 bench ([4/7] FAIL: a byte-exact
+FPGA_DOWNLOAD_START meeting total silence) triggered the re-decode:
+xeyezHal.dll auto-detects the hardware generation from the USB PID on
+EVERY exported call (`0x17090` -> `0x16dd0`: `vid_0471&pid_2500` ->
+5, `2600` -> 4, `2100` -> 3, `0668` -> 2, `0666` -> 1; the getter
+`0x17010` maps 1..3 = Gen 1, >= 4 = Gen 2), and the dispatch is
+radical: Gen 1 runs the full open machine @0x13b70 (flash check,
+bitstream download, ChipIDVerify, CMOS/FPGA/LED tables), Gen 2 runs
+the flow @0xaea0 with **`DownLoadFpga` = a no-op returning success**
+(`mov eax, 1; ret` @0x14bdd). The wire proof is in cap7 itself - the
+turn-50 "run1 has zero bulk-out" check had USBPcap's transfer codes
+swapped (BULK = 3, not 1); re-decoded, cap7 contains THREE complete
+vendor connect cycles (t=46/216/257: version poll -> flash ->
+per-sensor CMOS_CFG `0x0004`/`0x0104`/`0x0204`/`0x0404` -> FPGA_CFG
+`0x0003`/`0x0103`/`0x0203`/`0x0303` -> `0x0005` -> `0x0008`) with
+ZERO bitstream bytes and zero EP 0x83 traffic. The FPGA is configured
+from an on-board PROM - video streams with no host download (runs
+7-14). Three turn-50 conclusions die here: no bitstream on this unit,
+the ens_code.ldr cold machine + the PU/OD plane are Gen-1 paths, and
+the `0x0002` command is simply not implemented by the 2619 firmware
+(the T14 silence). The GEN-2 RECORD PATH was under our nose:
+`0x0205` - our "stream poll" - is `GetBlobData` (p2 impls
+@0x7c00-0x8500, 64-B records, the vendor data thread reads it at
+USBComFPS = 35), opened by `0x0005` GET_CAL_INFO_START
+(`GetBlobBegin` @0x8870, the `_InitBlobUpload` step of turn 33); the
+turn-35 ThirdLens capture holds 2,963 of them WITH live records. Also
+this turn: the DONE frame of the Gen-1 bitstream decode corrected
+(pushes re-read: flags byte 1 at +4, trailing word 0 - `7f 55 02 01 01
+00 00 00`), the register-phase constants verified byte-identical to
+the vendor's table files (`30fps_Global_0316_Cmos.txt` ==
+CMOS_TABLE_56+24, `30fps_1/30fps_Global_blob_1LED.dat` ==
+CMOS_REG8_CHUNKS, both extracted from `xeyez_Lobby.dat`), and
+`init_cmos` rewritten to the full vendor shape (BOTH sensors framed
+`0x0004..0x0404`, the FPGA table framed `0x0003..0x0303`, all writes
+then all readbacks - 26 writes, the old form sent one sensor with no
+framing). NEW: `Platform::{Gen1, Gen2}` + `from_pid`
+(protocol::mod), `RuntimeSession::{blob_begin, poll_stream_raw}` +
+`Session::{wrap, blob_begin, poll_stream_raw}`, the command constants
+renamed to their vendor semantics (CMD_CMOS_CFG_START/END,
+CMD_FPGA_CFG_START, CMD_BLOB_BEGIN/DATA, CMD_STATE_QUERY, CMD_LED_040F
+- the old "poll" names were fragments of the register phase), and the
+records bench is now the T15 platform-aware flow: [4/7] decodes the
+platform from the PID and SKIPS the bitstream on Gen-2 (`--fpga`
+forces, `--fpga-only`), [5/7] probes `0x0005` + `0x0205` blob records
+at the 35-ms cadence with raw dumps, the ENS/EP-0x83 plane stays
+behind `--ens` for a Gen-1 unit. Run 14 (video) re-confirmed the video
+plane on the same unit (3 frames, chA sd 59 real image, chB 127.6-131
+flat - the known shape). 170 tests green both feature states (+4:
+platform decode, blob frames, the raw-record keeper, the
+vendor-framing init), nightly fmt clean, examples warning-free both
+states. NEXT BENCH (T15): `cargo run --features usb --example records
+-- --cmos --frames 10` - if all records answer code 00, T16 is the A/B
+with a video session running at the same time.
+
 Turn 50, 2026-11-28. **The T13 startup-begin failure researched and
 fixed: `A_a_v4.4_BG0313.bit` is the FPGA bitstream, the vendor
 downloads it on every device open, and our driver never did.** The
@@ -214,8 +272,9 @@ game capture pins them), and P4 ROS 2 (needs a ROS install).**
 | P2.4b self-reboot recovery (`video --recover`) | DONE (turn 44): wait bootloader landing -> re-flash the pinned image (ungated `FLASH_CONFIRMED` path) -> wait renum -> re-init -> resume; `session_full` points at it; turn 47: the bootloader/video-node opens RETRY through the fresh-node udev race (run 11: recovery worked 8/9, the 9th hit "Access denied" on the first open) |
 | P2.6 rate measurement (`video --rate N`, turn 45/47) | **CLOSED (turn 48, run 13)**: 300 frames / 3 sessions / 0 payload errors; session 1 undisturbed 110/110 deltas EXACTLY 1,920,000 = flat 25 fps cadence; the device clock pinned at **48 MHz** (`DEVICE_CLOCK_HZ`), the 10-ms skip quantum pinned (`PTS_SKIP_QUANTUM` = 480,000); the negotiated 30 fps is an upper bound only |
 | P2.3 8051 firmware upload (`src/examples/flash_mcu.rs`, turn 39) | ACCEPTED - T8 PASS x2 on the turn-41 bench (readback matched, launched, identity intact); `FLASH_CONFIRMED` = true since turn 42 |
-| FPGA bring-up (`protocol::fpga`, turn 50) | DECODED + IMPLEMENTED, bench pending: `A_a_v4.4_BG0313.bit` (XC3S400A, volatile) downloaded on every open over EP 0x02/0x82 - START/QUERY_CFG/announce{size BE}/bit-reversed file in <=64 KiB raw writes/END/DONE; the records bench runs it as step [4/7] (`--cmos`, `--no-fpga` skips, `--fpga-only` alone); the open sequence's FPGA register/LED table steps (0xfc70/0xfa70) decoded but NOT implemented |
-| Marker/3D record plane (P3a/P3b, turns 46/49/50) | WIRE PLANE FULLY DECODED: PU/OD on EP 0x83/0x03 - type-0xF0 announce, 640-B raw record (OD trailer @+0x27C, status @+0x25C), type-7 ACK; open item #4 RESOLVED (x/y/z f64 @ slot +0x08/+0x10/+0x18, quality @+0x24, HOST-computed); the ENS startup fully decoded turn 49 (the 8-state cold machine `0xf790`, the hot start `0x10640`/`0x10900`, the vendor crc.dll checksum) + turn 50's usbCom PRE-LOOP @0x114c0 (records -> 2 ACKs -> PU 0x7FF/OD 0x7EE DSP reset); the T13 bench ran: steps 1-3 PASS, state 1 timed out (vendor -2) - root cause the missing FPGA download, fixed this turn; T14 = the rerun that decides |
+| FPGA bring-up (`protocol::fpga`, turns 50/51) | DECODED (byte-exact, DONE frame corrected turn 51) + **GEN-1-ONLY**: `A_a_v4.4_BG0313.bit` (XC3S400A) downloaded over EP 0x02/0x82 by the Gen-1 open machine; on Gen-2 (this unit) the vendor's DownLoadFpga is a no-op returning success and the FPGA is configured from an on-board PROM - the T14 silence was the firmware ignoring the `0x0002` command; the bench gates it behind `--fpga`, the frame decode stays for a Gen-1 unit |
+| Hardware platforms (turn 51) | DECODED + IMPLEMENTED: `Platform::from_pid` (0666/0668/2100 = Gen 1, 2600/2500 = Gen 2; the vendor `0x16dd0` PID table) - the records bench prints the decode and gates the Gen-1-only paths |
+| Marker/3D record plane (P3a/P3b/P3c, turns 46/49/50/51) | **TWO PLANES, BOTH DECODED.** Gen 1 (this unit never uses it): PU/OD on EP 0x83/0x03 - type-0xF0 announce, 640-B raw record, type-7 ACK; x/y/z f64 @ slot +0x08/+0x10/+0x18, quality @+0x24, HOST-computed; the ENS cold machine `0xf790` + hot start + the usbCom pre-loop; available in the bench behind `--ens`. **Gen 2 (this unit's plane, turn 51): `0x0005` GET_CAL_INFO_START (GetBlobBegin) + 64-B `0x0205` blob records (GetBlobData, USBComFPS = 35 cadence) on the session plane** - the vendor's ThirdLens capture shows them live; T15 = the bench that decides, T16 the video A/B if records answer code 00 |
 | P4 ROS 2 adapter - pure data layer (`src/ros/`, turn 48) | DONE + unit-tested (149 tests): params (model + params.yaml parser pinned to the launch file), lifecycle (state machine), pubsub (six interfaces + converters), diagnostics (window/floor/stall), node (drain/convert/stamp core) - all rclrs-free, hardware-free |
 | P4 ROS 2 adapter - rclrs glue (`idong-ros2/src`) | REMAINING: lib.rs/node.rs wiring (declare params, create the six interfaces, the executor loop calling `NodeCore`) - needs a ROS 2 install to build against |
 
@@ -363,26 +422,23 @@ failure collection: `docs/LINUX_TESTS.md` (turn 38/39, T8 updated turn
 
 ## What is missing, in order
 
-1. **The T14 bench run** (the one remaining bench run):
+1. **The T15 bench run** (the one remaining bench run):
    `cargo run --features usb --example records -- --cmos --frames 10`.
-   Step [4/7] (the FPGA download, new this turn) decides the turn-50
-   decode: PASS = the XC3S400A accepts our START/QUERY/announce/chunks
-   END/DONE sequence. Step [6/7] (the cold machine) then decides
-   whether the DSP answers once the FPGA is up. Verdict matrix in
-   `docs/LINUX_TESTS.md` T14:
-   - [4/7] PASS + the cold machine reaches state 2 (the code-load
-     announce accepted): the DSP path is OPEN - the marker plane is
-     one bench away.
-   - [4/7] PASS but state 1 still silent: implement the open
-     sequence's FPGA register/LED table steps (CMOS_CFG 0xfd90 /
-     FPGA_CFG 0xfc70 / LED 0xfa70 - the ini `*_Fpga` tables,
-     `Led_Scale_Fpga_v26.txt`, the 30fps `*Fpga*` .dat payloads) as
-     the next decode; also candidate: the exact DSP-release timing
-     after DONE (the vendor sleeps 1000 ms in usbCom's entry path).
-   - [4/7] FAIL with a reply mismatch: the frame decode is wrong -
-     capture the run and compare against
-     `research/idong100/agents/22-turn50/artifacts/`.
-2. **P4 ROS 2: the rclrs glue** (`idong-ros2/src/lib.rs` +
+   The platform-aware flow: [3/7] the full vendor register phase
+   (both sensors, framed - new this turn), [4/7] the PID platform
+   decode (Gen-2 -> the bitstream is skipped, matching the vendor),
+   [5/7] `0x0005` GET_CAL_INFO_START + the 64-B `0x0205` blob
+   records, [6/7] the verdict. Records with code 04 = the Gen-2
+   marker plane is LIVE and the blob payload layout is the next
+   decode; all code 00 = T16, the A/B with a video session running
+   at the same time (the vendor's own live 0x0205 records were all
+   captured with an app consuming them).
+2. **The blob payload layout** (after T15 PASS): the 64-B `0x0205`
+   record beyond the frame counter - pair the raw dumps with the
+   classifying.dll input model (the vendor classifier) and the
+   StereoCameraBridge consumer; the marker x/y/z then either ride in
+   the record or stay host-computed like the Gen-1 plane.
+3. **P4 ROS 2: the rclrs glue** (`idong-ros2/src/lib.rs` +
    `node.rs`): declare the table-5 parameters, create the six
    interfaces with their QoS, run the executor loop that calls
    `NodeCore` (drain -> convert -> stamp -> publish), the
@@ -393,22 +449,14 @@ failure collection: `docs/LINUX_TESTS.md` (turn 38/39, T8 updated turn
    diagnostics/node, 24 unit tests); the glue is thin copy code but
    needs a ROS 2 install to compile against (rclrs + the generated
    idong_msgs crate exist only inside a colcon workspace).
-3. **The open sequence's FPGA register/LED table steps** (0xfd90
-   CMOS_CFG / 0xfc70 FPGA_CFG / 0xfa70 LED WR/RD/Verify - turn 50
-   decode): implement IF T14 shows the plane still dead after a clean
-   FPGA download. Payload sources: `xeyezHal.ini`'s `*_Fpga` entries,
-   `config/Led_Scale_Fpga_v26.txt` (addr/value pairs 0x58..0x6b),
-   the `config/30fps*` `.dat` blobs.
-4. **The usbCom PRE-LOOP** (turn 50 decode @0x114c0): wait for the
-   stream, 2 ACKs, then PU 0x7FF -> OD 0x7EE ("Reset DSP", 6 tries).
-   Implement together with the steady-state record loop polish (it is
-   the vendor's own re-sync step when records were already flowing).
-5. **Channel-B decode** (optional): the run-11/run-13 benches
-   confirmed channel B is NOT an image (flat 127.3 +- 6.4, sd rising
-   to ~19 only on bright frames - scene-coupled noise, not
-   structure). The marker/3D data lives on the MI_04 record pair
-   0x83/0x03 per the turn-46 disassembly, so B is likely ISP
-   sideband/telemetry; decoding it is a research nicety, not a
+4. **The usbCom PRE-LOOP** (Gen-1 only, turn 50 decode @0x114c0):
+   wait for the stream, 2 ACKs, then PU 0x7FF -> OD 0x7EE ("Reset
+   DSP", 6 tries) - needed only if a Gen-1 unit ever shows up.
+5. **Channel-B decode** (optional): the run-11/13/14 benches
+   confirmed channel B is NOT an image (flat, sd ~4; run 14: mean
+   129.0 +- 4.3, row spread ~3, r(A,B) -0.37). The marker data on
+   this unit flows as 0x0205 blob records (turn 51), so B is likely
+   ISP sideband/telemetry; decoding it is a research nicety, not a
    driver blocker.
 
 DONE on the turn-44 bench day (for the record): the P2.5 promotion

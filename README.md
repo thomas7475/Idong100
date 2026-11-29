@@ -65,6 +65,48 @@ cargo run --features usb --example records -- --cmos        # T13: cold start + 
 
 The bench ladder T2-T13 with PASS criteria: `software/docs/LINUX_TESTS.md`.
 
+## Status (turn 51, 2026-11-29) - T14 DECIDED: the unit is 2nd-generation hardware, the marker records are `0x0205` blob reads on the session plane
+
+The T14 bench (steps 1-3 PASS, then [4/7] FAIL: a byte-exact
+FPGA_DOWNLOAD_START meeting TOTAL silence) turned out to be the most
+informative failure of the project. The vendor HAL auto-detects the
+hardware generation from the USB PID on **every** exported call
+(xeyezHal 0x17090 -> 0x16dd0: `vid_0471&pid_2500` -> 5, `2600` -> 4,
+`2100` -> 3, `0668` -> 2, `0666` -> 1; the getter 0x17010 maps 1..3 =
+**generation 1**, >= 4 = **generation 2**), and the dispatch is
+radical: generation 1 runs the full open machine @0x13b70 (flash
+check, **the bitstream download**, ChipIDVerify, CMOS/FPGA/LED
+tables), while generation 2 - this unit - runs the flow @0xaea0 with
+`xeyezHal_DownLoadFpga` as a **no-op returning success**. The wire
+proof: cap7 contains THREE complete vendor connect cycles with zero
+bitstream bytes and zero EP 0x83 traffic (the turn-50 "zero bulk-out
+in run1" re-check had USBPcap's bulk/interrupt transfer codes
+swapped - BULK = 3, not 1). The FPGA is configured from an on-board
+PROM - which is why video streams on our driver with no download at
+all. Consequences: the `ens_code.ldr` cold machine and the whole
+PU/OD EP 0x83/0x03 plane are generation-1 paths (T12/T13's silence),
+and the T14 silence is the 2619 firmware correctly ignoring the
+`0x0002` command. **The generation-2 record path was under our nose
+the whole time: `0x0205` - our "stream poll" - is `GetBlobData`, the
+64-B marker-record read on the session plane, opened by `0x0005`
+GET_CAL_INFO_START (GetBlobBegin - the `_InitBlobUpload` step of
+turn 33); the turn-35 ThirdLens capture holds 2,963 of them with
+live records.** Also this turn: the Gen-1 DONE frame corrected
+(flags byte 1 at +4, trailing word 0), the register-phase constants
+verified byte-identical to the vendor's table files
+(`30fps_Global_0316_Cmos.txt`, `30fps_1/30fps_Global_blob_1LED.dat`),
+and `init_cmos` rewritten to the full vendor shape (both sensors
+framed `0x0004..0x0404`, the FPGA table framed `0x0003..0x0303`).
+New: `Platform::from_pid`, `blob_begin`/`poll_stream_raw`, the
+command constants renamed to their vendor semantics, and the records
+bench is now the platform-aware T15 flow (`--ens` keeps the Gen-1
+plane, `--fpga` forces the bitstream). Run 14 re-confirmed the video
+plane (3 frames, the known A/B channel shape). 170 tests green in
+both feature states, nightly fmt clean, examples warning-free. NEXT
+BENCH (T15): `cargo run --features usb --example records -- --cmos
+--frames 10` - records answering code 04 = the marker plane is LIVE;
+all code 00 = T16, the A/B with a video session running too.
+
 ## Status (turn 50, 2026-11-28) - the T13 failure solved: `A_a_v4.4_BG0313.bit` is the FPGA bitstream, now downloaded by the driver
 
 The T13 bench failed at the cold machine's state 1 (`vendor -2: Rx

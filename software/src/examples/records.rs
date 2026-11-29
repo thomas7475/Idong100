@@ -1,47 +1,48 @@
-//! P3a/P3b marker-record-plane bench - T12/T13/T14 (turns 46/49/50).
+//! P3 marker-record bench - T12/T13/T14/T15 (turns 46/49/50/51).
 //!
 //! `cargo run --features usb --example records`
 //! `cargo run --features usb --example records -- --cmos`
 //! `cargo run --features usb --example records -- --cmos --frames 10`
 //! `cargo run --features usb --example records -- --cmos --frames 10 --out recdir`
-//! `cargo run --features usb --example records -- --cmos --no-fpga --no-ldr   (T12: probe only)`
 //!
 //! What this does on the REAL sensor:
 //!   1. enumerate - runtime device 0471:2500 must be present
 //!   2. read-only identity (the four EEPROM reads, like bringup)
-//!   3. WITH `--cmos` only: the full session init (register tables +
-//!      poll cycle, exactly session_full --cmos)
-//!   4. WITH `--cmos` only (turn 50): the FPGA BITSTREAM download -
-//!      A_a_v4.4_BG0313.bit, SHA-pinned, bit-reversed and streamed in
-//!      64 KiB chunks over the 7F 55 session plane (the vendor
-//!      `xeyezHal_StartFlow` step 3 / `DownLoadFpga` @0x10040; the
-//!      XC3S400A config is VOLATILE - the vendor re-downloads it on
-//!      every device open). `--no-fpga` skips it.
-//!   5. the ENS PROBE (read-only): read 64 B from EP 0x83 ten times
-//!      (100 ms each) and check for an OD frame of type 0xF0 - the
-//!      vendor usbCom worker's startup probe (xEyeUSB.dll @RVA 0x10640)
-//!   6a. probe ALIVE -> the HOT START (0x10640 + 0x10900): three
-//!       record cycles, two type-7 ACKs, then the lens (PU/OD 0x10)
-//!       and device-ID (PU/OD 0x9001) exchange
-//!   6b. probe SILENT -> the COLD START (0xf790, turn 49): the
-//!       8-state machine that uploads the shipped, SHA-256-pinned
-//!       `ens_code.ldr` to the DSP (PU type 2 {size, CRC32} -> OD 2 ->
-//!       raw 64-B chunks -> OD 3), then the pairing select, the ID &
-//!       version exchange, the pairing loop and the lens parameters.
-//!       `--no-ldr` keeps the T12 behavior (report and stop).
-//!   7. the RECORD LOOP: status frame -> 640-B record -> type-7 ACK,
-//!      `--frames N` times, raw dumps + per-record stats.
+//!   3. WITH `--cmos` only: the vendor register phase - per CMOS sensor
+//!      (index 2 then 3) a framed table phase (0x0004 START -> 0x0104
+//!      56+24 B writes -> 0x0204 readbacks -> 0x0404 END), then the
+//!      FPGA register table (0x0003 -> 0x0103 chunks -> 0x0203
+//!      readbacks -> 0x0303) - exactly the wire sequence of cap7
+//!      (t=53.0-55.7, three complete observations).
+//!   4. PLATFORM CHECK (turn 51): the USB PID decodes the hardware
+//!      generation the same way the vendor does (xeyezHal @0x16dd0).
+//!      This unit (0471:2600/2500) is GENERATION 2 - the vendor's
+//!      DownLoadFpga is a NO-OP there (the FPGA is configured from an
+//!      on-board PROM), so the bitstream download is SKIPPED; `--fpga`
+//!      forces it anyway (a Gen-1 unit needs it), `--fpga-only` runs
+//!      just the download and stops.
+//!   5. the BLOB PROBE (the Gen-2 record plane, turn 51):
+//!      GET_CAL_INFO_START (`0x0005`, GetBlobBegin @0x8870) then a few
+//!      64-B blob reads (`0x0205`, GetBlobData) - the vendor's data
+//!      thread reads that command at USBComFPS = 35 while an app runs.
+//!      `--ens` instead probes the GENERATION-1 record plane (EP 0x83,
+//!      OD 0xF0 announce - the xEyeUSB usbCom worker @0x10640) and,
+//!      when silent, the ens_code.ldr cold machine of turn 49.
+//!   6. the verdict: records seen (ALIVE) or silence (the ladder below)
+//!   7. the RECORD LOOP: `--frames N` blob reads at ~35 ms cadence,
+//!      each decoded (frame counter + code byte) and dumped raw.
 //!
-//! The FPGA download and the DSP loader upload are both VOLATILE RAM
-//! loads (the vendor's own startup behavior). The 8051 flash and the
-//! EEPROM are never touched.
+//! The verdict ladder if [5/7] stays silent on a Gen-2 unit: the vendor
+//! answered 0x0205 only while an app was actively consuming data (the
+//! ThirdLens capture) - rerun with a video session up (T16: the A/B),
+//! and if still silent the blob payload gates (StereoCameraBridge /
+//! classifier state) are the next decode.
 
 #[cfg(feature = "usb")]
 fn main() {
-    use idong::protocol::ens::{ColdStart, HotStart};
-    use idong::protocol::{ENS_PROBE_TIMEOUT, ENS_PROBE_TRIES, EP_RECORD_IN, RECORD_FRAME_LEN};
+    use idong::protocol::Platform;
 
-    println!("=== idong P3b record-plane bench (T12/T13, turns 46/49) ===");
+    println!("=== idong P3c record-plane bench (T15, turn 51) ===");
     println!();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -56,10 +57,12 @@ fn main() {
         }
     };
     let probe_only = args.iter().any(|a| a == "--probe-only");
+    let no_fpga = args.iter().any(|a| a == "--no-fpga");
+    let force_fpga = args.iter().any(|a| a == "--fpga");
+    let fpga_only = args.iter().any(|a| a == "--fpga-only");
+    let ens_plane = args.iter().any(|a| a == "--ens");
     let no_ldr = args.iter().any(|a| a == "--no-ldr");
     let no_match = args.iter().any(|a| a == "--no-match");
-    let no_fpga = args.iter().any(|a| a == "--no-fpga");
-    let fpga_only = args.iter().any(|a| a == "--fpga-only");
 
     println!("[1/7] enumerate");
     let devices = idong::list_devices();
@@ -67,14 +70,26 @@ fn main() {
         println!("      no sensor found - plug the sensor in (0471:2600/2500)");
         std::process::exit(1);
     }
+    let mut platform: Option<Platform> = None;
     for d in &devices {
         println!("      bus {:3} addr {:3} {} {:?}", d.bus, d.address, d.vid_pid(), d.state);
+        if platform.is_none() {
+            platform = Platform::from_pid(d.pid);
+        }
     }
-    if !devices.iter().any(|d| d.pid == idong::protocol::PID_RUNTIME) {
+    let runtime = devices.iter().any(|d| d.pid == idong::protocol::PID_RUNTIME);
+    if !runtime {
         println!("      no runtime device 0471:2500 - flash it first (flash_mcu --confirm)");
         std::process::exit(1);
     }
     println!("      PASS: runtime device present");
+    // The platform decode (turn 51): the same PID table the vendor's
+    // xeyezHal auto-detect (@0x16dd0) uses - 0666/0668/2100 = Gen 1,
+    // 2600/2500 = Gen 2.
+    match platform {
+        Some(p) => println!("      platform: {:?} (the vendor's 0x16dd0 PID decode)", p),
+        None => println!("      platform: UNKNOWN PID - Gen-1 defaults apply"),
+    }
 
     let mut t = match idong::UsbTransport::open_runtime() {
         Ok(t) => t,
@@ -109,18 +124,20 @@ fn main() {
 
     if !cmos {
         println!("[3/7] session init SKIPPED (no --cmos)");
-        println!("      The vendor engine completes the register init and the");
-        println!("      FPGA download before the record plane can run. Rerun with");
-        println!("      --cmos to send the vendor tables + the bitstream first");
-        println!("      (both volatile - RAM state, EEPROM untouched).");
+        println!("      The vendor register phase (both CMOS sensors + the FPGA");
+        println!("      register table, framed 0x0004..0x0404 / 0x0003..0x0303) is");
+        println!("      what arms the sensor - rerun with --cmos to send it.");
     } else {
-        println!("[3/7] full session init (--cmos: register tables + polls)");
+        println!("[3/7] full session init (--cmos: the vendor register phase)");
         match idong::Session::connect(&mut t, idong::Phase::Runtime, &[], false) {
             Ok(mut session) => {
                 if let Err(e) = session.poll_cycle() {
                     println!("      WARN: poll cycle: {e} (non-fatal for the probe)");
                 } else {
-                    println!("      PASS: register init + poll cycle (6/6)");
+                    println!(
+                        "      PASS: register phase (2 sensors x 0x0004..0x0404 + FPGA 0x0003..0x0303)"
+                    );
+                    println!("            + poll cycle (6/6)");
                 }
             }
             Err(e) => {
@@ -129,51 +146,182 @@ fn main() {
         }
     }
 
-    // ---- [4/7]: the FPGA bitstream download (turn 50) ----
-    if cmos && !no_fpga {
-        println!("[4/7] FPGA bring-up: download A_a_v4.4_BG0313.bit (StartFlow step 3)");
-        let set = match idong::firmware::load_set() {
-            Ok(s) => s,
-            Err(e) => {
-                println!("      FAIL: firmware set: {e}");
-                std::process::exit(2);
-            }
-        };
-        println!(
-            "      bitstream {} B (XC3S400A work_top.ncd, volatile config) - bit-reversed, {} chunks of 64 KiB",
-            set.bit.len(),
-            set.bit.len().div_ceil(idong::protocol::fpga::FPGA_CHUNK)
-        );
-        let mut dl = idong::protocol::fpga::FpgaDownload::new(&mut t);
-        match dl.run(&set.bit) {
-            Ok(rep) => {
-                for m in &dl.milestones {
-                    println!("      milestone: {m}");
-                }
-                println!("      QUERY_CFG reply: {}", hex_head(&rep.query_reply));
-                println!(
-                    "      PASS: the FPGA is configured ({} B in {} chunks)",
-                    rep.size, rep.chunks
-                );
-            }
-            Err(e) => {
-                println!("      FAIL: {e}");
-                println!("      (the FPGA config is volatile and the vendor re-downloads");
-                println!("      it on every open - power-cycle the sensor and rerun)");
-                std::process::exit(2);
-            }
+    // ---- [4/7]: the platform gate + the Gen-1 bitstream download ----
+    let gen1 = platform == Some(Platform::Gen1);
+    if ens_plane || gen1 {
+        if !no_fpga {
+            run_fpga_download(&mut t, fpga_only);
+        } else {
+            println!("[4/7] FPGA bitstream download SKIPPED (--no-fpga)");
         }
-        if fpga_only {
-            println!();
-            println!("PASS: fpga-only run (--fpga-only). The DSP loader (ens_code.ldr)");
-            println!("was NOT uploaded - rerun without the flag for the full plane.");
-            return;
-        }
+    } else if no_fpga {
+        println!("[4/7] FPGA bitstream download SKIPPED (--no-fpga)");
+    } else if force_fpga {
+        println!("[4/7] --fpga: forcing the Gen-1 bitstream download on Gen-2 hardware");
+        run_fpga_download(&mut t, fpga_only);
     } else {
-        println!("[4/7] FPGA bring-up SKIPPED (--no-fpga or no --cmos)");
+        println!("[4/7] FPGA bring-up: SKIPPED - this is generation-2 hardware");
+        println!("      (turn 51: the vendor's DownLoadFpga is a no-op returning success");
+        println!("      on PID 2600/2500 - the FPGA is configured from an on-board PROM;");
+        println!("      the wire proof: zero bitstream bytes across three complete vendor");
+        println!("      connect cycles in cap7, and video streams with no download at all.");
+        println!("      The T14 [4/7] silence was the 2619 firmware correctly ignoring a");
+        println!("      Gen-1-only command. --fpga forces the download anyway.)");
     }
 
-    println!("[5/7] ENS probe: EP 0x83, 64 B x {ENS_PROBE_TRIES} @ 100 ms, expecting OD type 0xF0");
+    if ens_plane {
+        // ---- the GENERATION-1 record plane (kept for Gen-1 units) ----
+        ens_plane_flow(&mut t, &args, probe_only, no_ldr, no_match, frames, outdir);
+        return;
+    }
+
+    // ---- [5/7]: the GENERATION-2 blob probe ----
+    println!();
+    println!("[5/7] blob probe: GET_CAL_INFO_START (0x0005) + 64-B blob reads (0x0205)");
+    println!("      (the Gen-2 record plane - xeyezHal GetBlobBegin @0x8870 /");
+    println!("      GetBlobData, the command the vendor data thread polls at 35 Hz)");
+    let mut session = idong::Session::wrap(&mut t);
+    match session.blob_begin() {
+        Ok(()) => println!("      PASS: 0x0005 GET_CAL_INFO_START answered"),
+        Err(e) => {
+            println!("      WARN: 0x0005: {e}");
+            println!("      (the steady state re-sends it every ~10 s - a silent 0x0005");
+            println!("      needs a fresh device landing; continuing with the reads)");
+        }
+    }
+
+    if probe_only {
+        println!();
+        println!("PASS: probe-only run (--probe-only).");
+        return;
+    }
+
+    println!();
+    println!("[6/7] blob reads: {} records @ ~35 ms (the USBComFPS cadence)", frames.max(5));
+    let _ = std::fs::create_dir_all(&outdir);
+    let mut records_seen = 0usize;
+    let mut nonempty = 0usize;
+    let mut last_frame_no: Option<u32> = None;
+    for i in 1..=frames {
+        match session.poll_stream_raw() {
+            Ok((state, record)) => {
+                let fresh = last_frame_no.map(|p| state.frame_no != p).unwrap_or(true);
+                println!(
+                    "      blob {i:3}: frame {:6} code 0x{:02X}{} aux {}",
+                    state.frame_no,
+                    state.aux[0],
+                    if state.new_frame { " (NEW)" } else { "" },
+                    hex_head(&state.aux)
+                );
+                if fresh && state.new_frame {
+                    nonempty += 1;
+                }
+                if i <= 3 || state.new_frame {
+                    println!("            {}", hex_head(&record[..32]));
+                }
+                let _ = std::fs::write(
+                    std::path::Path::new(&outdir).join(format!("blob-{i:03}.bin")),
+                    &record,
+                );
+                last_frame_no = Some(state.frame_no);
+                records_seen += 1;
+            }
+            Err(e) => {
+                println!("      blob {i}: {e}");
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+
+    println!();
+    if records_seen == frames && nonempty > 0 {
+        println!(
+            "PASS: {records_seen}/{frames} blob records, {nonempty} with fresh frame data - raw dumps in {outdir}/."
+        );
+        println!("The marker plane is LIVE. The blob payload layout (the bytes");
+        println!("beyond the frame counter) is the next decode target - pair the");
+        println!("dumps with the classifying.dll input model.");
+    } else if records_seen > 0 {
+        println!(
+            "PARTIAL: {records_seen}/{frames} blob records answered, {nonempty} with fresh data."
+        );
+        if nonempty == 0 {
+            println!("All replies carry code 0x00 (no new frame): the device-side");
+            println!("pipeline is not producing data. The vendor only saw live 0x0205");
+            println!("records while an app was consuming them (the ThirdLens capture)");
+            println!("- T16 is the A/B with a video session running at the same time.");
+        }
+    } else {
+        println!("FAIL: no blob record answered after GET_CAL_INFO_START.");
+        println!("The vendor's own steady state also gets bare acks while no game");
+        println!("runs (cap7) - rerun with the sensor freshly flashed and, for the");
+        println!("A/B, with a video session up (T16). The Gen-1 plane remains");
+        println!("available with --ens.");
+    }
+}
+
+#[cfg(feature = "usb")]
+fn run_fpga_download(t: &mut idong::UsbTransport, fpga_only: bool) {
+    println!("[4/7] FPGA bring-up: download A_a_v4.4_BG0313.bit (Gen-1 StartFlow step 3)");
+    let set = match idong::firmware::load_set() {
+        Ok(s) => s,
+        Err(e) => {
+            println!("      FAIL: firmware set: {e}");
+            std::process::exit(2);
+        }
+    };
+    println!(
+        "      bitstream {} B (XC3S400A work_top.ncd) - bit-reversed, {} chunks of 64 KiB",
+        set.bit.len(),
+        set.bit.len().div_ceil(idong::protocol::fpga::FPGA_CHUNK)
+    );
+    let mut dl = idong::protocol::fpga::FpgaDownload::new(t);
+    match dl.run(&set.bit) {
+        Ok(rep) => {
+            for m in &dl.milestones {
+                println!("      milestone: {m}");
+            }
+            println!("      QUERY_CFG reply: {}", hex_head(&rep.query_reply));
+            println!(
+                "      PASS: the FPGA is configured ({} B in {} chunks)",
+                rep.size, rep.chunks
+            );
+        }
+        Err(e) => {
+            println!("      FAIL: {e}");
+            println!("      (on Gen-1 hardware this is the fatal case - check the flash");
+            println!("      state and rerun; on Gen-2 hardware the firmware correctly");
+            println!("      ignores the command - that is the T14 result, not a bug)");
+            std::process::exit(2);
+        }
+    }
+    if fpga_only {
+        println!();
+        println!("PASS: fpga-only run (--fpga-only).");
+        return;
+    }
+}
+
+#[cfg(feature = "usb")]
+fn ens_plane_flow(
+    t: &mut idong::UsbTransport,
+    args: &[String],
+    probe_only: bool,
+    no_ldr: bool,
+    no_match: bool,
+    frames: usize,
+    outdir: String,
+) {
+    use idong::protocol::ens::{ColdStart, HotStart};
+    use idong::protocol::{ENS_PROBE_TIMEOUT, ENS_PROBE_TRIES, EP_RECORD_IN, RECORD_FRAME_LEN};
+
+    // kept: the GENERATION-1 record plane (EP 0x83/0x03, PU/OD framing)
+    println!();
+    println!(
+        "[5/7-ens] Gen-1 ENS probe: EP 0x83, 64 B x {ENS_PROBE_TRIES} @ 100 ms, expecting OD 0xF0"
+    );
+    let no_ldr = no_ldr || args.iter().any(|a| a == "--no-ldr");
     let mut probe_saw = None;
     for try_no in 1..=ENS_PROBE_TRIES {
         match t.read_bulk_ep(EP_RECORD_IN, RECORD_FRAME_LEN, ENS_PROBE_TIMEOUT) {
@@ -203,18 +351,17 @@ fn main() {
     }
 
     let Some(_first) = probe_saw else {
-        // ---- VERDICT B: silence -> the cold start (turn 49) ----
         println!();
-        println!("      VERDICT B: no type-0xF0 record stream on EP 0x83 - the DSP");
-        println!("      needs the runtime ens_code.ldr upload first (the vendor state");
-        println!("      machine @0xf790, turn 49: decoded from xEyeUSB.dll).");
+        println!("      VERDICT B: no type-0xF0 record stream on EP 0x83.");
+        println!("      (turn 51: on Gen-2 hardware this is EXPECTED - that plane is");
+        println!("      Gen-1-only; the records flow as 0x0205 blob reads instead.)");
         if no_ldr || probe_only {
-            println!("      --no-ldr/--probe-only: upload refused, T12 behavior kept.");
+            println!("      --no-ldr/--probe-only: upload refused.");
             println!("FAIL: probe exhausted (--no-ldr)");
             std::process::exit(2);
         }
         println!();
-        println!("[6/7] cold start: the 8-state ens_code.ldr upload (sha256-pinned)");
+        println!("[6/7-ens] cold start: the 8-state ens_code.ldr upload (sha256-pinned)");
         let set = match idong::firmware::load_set() {
             Ok(s) => s,
             Err(e) => {
@@ -228,7 +375,7 @@ fn main() {
             idong::protocol::ens::crc32_ens(&set.ldr),
             set.ldr.len().div_ceil(64)
         );
-        let mut cs = ColdStart::new(&mut t, &set.ldr);
+        let mut cs = ColdStart::new(t, &set.ldr);
         match cs.run(!no_match) {
             Ok(out) => {
                 for m in &cs.milestones {
@@ -239,34 +386,26 @@ fn main() {
                     String::from_utf8_lossy(&out.dsp_version),
                     String::from_utf8_lossy(&out.device_id)
                 );
-                println!(
-                    "      lens params: {} B (first: {})",
-                    out.lens_params.len(),
-                    hex_head(&out.lens_params[..8.min(out.lens_params.len())])
-                );
                 println!("      PASS: the cold start completed (the DSP runs)");
             }
             Err(e) => {
                 println!("      FAIL: {e}");
-                println!("      (the vendor machine retries each state once and restarts");
-                println!("      on double failure - rerun the bench the same way)");
                 std::process::exit(2);
             }
         }
-        startup_done(&mut t, frames, outdir, true);
+        startup_done(t, frames, outdir, true);
         return;
     };
 
-    // ---- VERDICT A: the stream is alive -> the hot start ----
-    println!("      PASS: the record plane is ALIVE (type-0xF0 frames flow)");
+    println!("      PASS: the Gen-1 record plane is ALIVE (type-0xF0 frames flow)");
     if probe_only {
         println!();
         println!("PASS: probe-only run (--probe-only).");
         return;
     }
     println!();
-    println!("[6/7] hot start: 3 record cycles + lens/DID exchange (0x10640 + 0x10900)");
-    let mut hs = HotStart::new(&mut t);
+    println!("[6/7-ens] hot start: 3 record cycles + lens/DID exchange (0x10640 + 0x10900)");
+    let mut hs = HotStart::new(t);
     match hs.run() {
         Ok(Some(out)) => {
             for m in &hs.milestones {
@@ -288,7 +427,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    startup_done(&mut t, frames, outdir, false);
+    startup_done(t, frames, outdir, false);
 }
 
 #[cfg(feature = "usb")]
@@ -300,13 +439,12 @@ fn startup_done(t: &mut idong::UsbTransport, frames: usize, outdir: String, cold
     let how = if cold { "cold start" } else { "hot start" };
     println!();
     println!(
-        "[7/7] handshake loop after {how}: {frames} records (status -> 640-B record -> type-7 ACK)"
+        "[7/7-ens] handshake loop after {how}: {frames} records (status -> 640-B record -> type-7 ACK)"
     );
     let _ = std::fs::create_dir_all(&outdir);
     let mut ack = idong::protocol::ens::Type7Command::ack_zeros();
     let mut ok = 0usize;
     for i in 1..=frames {
-        // 1. the 64-B type-0xF0 announcement
         let status = match t.read_bulk_ep(EP_RECORD_IN, RECORD_FRAME_LEN, Duration::from_secs(2)) {
             Ok(buf) if buf.len() == RECORD_FRAME_LEN => buf,
             Ok(buf) if buf.is_empty() => {
@@ -329,7 +467,6 @@ fn startup_done(t: &mut idong::UsbTransport, frames: usize, outdir: String, cold
                 break;
             }
         };
-        // 2. the 640-B raw record
         let wire = match t.read_bulk_ep(EP_RECORD_IN, RECORD_WIRE_LEN, Duration::from_secs(2)) {
             Ok(buf) if buf.len() == RECORD_WIRE_LEN => buf,
             Ok(buf) => {
@@ -348,14 +485,10 @@ fn startup_done(t: &mut idong::UsbTransport, frames: usize, outdir: String, cold
                 break;
             }
         };
-        // 3. the 64-B type-7 ACK on EP 0x03 (zero payload: we have no
-        //    classifier - the vendor fills this from the PREVIOUS
-        //    record's classification; zeros keep the loop benign)
         if let Err(e) = t.write_bulk_ep(EP_RECORD_OUT, &ack.bytes, Duration::from_secs(1)) {
             println!("      record {i}: ACK write failed: {e} - stop");
             break;
         }
-        // 4. report + dump
         let s = record.status();
         println!(
             "      record {i:3}: announce {} | blob {nn:4} nonzero B | status 0x{raw:02X} (mode {m}, flags {fa}{fb}{fc})",
@@ -371,7 +504,6 @@ fn startup_done(t: &mut idong::UsbTransport, frames: usize, outdir: String, cold
             std::path::Path::new(&outdir).join(format!("record-{i:03}.bin")),
             &record.bytes,
         );
-        // next ACK stays zero-payload (see note above)
         ack = idong::protocol::ens::Type7Command::ack_zeros();
         ok += 1;
     }
@@ -379,15 +511,10 @@ fn startup_done(t: &mut idong::UsbTransport, frames: usize, outdir: String, cold
     println!();
     if ok == frames {
         println!("PASS: {ok}/{frames} records exchanged after the {how}, raw dumps in {outdir}/.");
-        println!("The marker plane is LIVE. The blob layout (classifier input) is");
-        println!("the next decode: pair these dumps with a running game capture.");
     } else if ok > 0 {
-        println!("PARTIAL: {ok}/{frames} records, then the stream stopped - the");
-        println!("dumps in {outdir}/ still decide the blob layout. Check the");
-        println!("self-reboot window (31-157 s) if this ran long.");
+        println!("PARTIAL: {ok}/{frames} records, then the stream stopped.");
     } else {
-        println!("FAIL: no complete record exchanged after the {how} - the DSP may");
-        println!("need a full power cycle (the loader upload is volatile).");
+        println!("FAIL: no complete record exchanged after the {how}.");
     }
 }
 

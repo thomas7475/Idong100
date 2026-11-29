@@ -1,0 +1,184 @@
+### 0x16dd0 @ RVA 0x16dd0  
+00016dd0  55                   push ebp
+00016dd1  8bec                 mov ebp, esp
+00016dd3  81ec74010000         sub esp, 0x174
+00016dd9  a118000210           mov eax, dword ptr [0x10020018]
+00016dde  33c5                 xor eax, ebp
+00016de0  8945fc               mov dword ptr [ebp - 4], eax
+00016de3  898d8cfeffff         mov dword ptr [ebp - 0x174], ecx
+00016de9  6804010000           push 0x104
+00016dee  8d85b8feffff         lea eax, [ebp - 0x148]
+00016df4  50                   push eax
+00016df5  ff15bc810110         call dword ptr [0x100181bc]  ; UsbPlugDetect.dll!USBPlugInGetBuffer
+00016dfb  83c408               add esp, 8
+00016dfe  8b0dd0db0110         mov ecx, dword ptr [0x1001dbd0]
+00016e04  898d90feffff         mov dword ptr [ebp - 0x170], ecx
+00016e0a  8b15d4db0110         mov edx, dword ptr [0x1001dbd4]
+00016e10  899594feffff         mov dword ptr [ebp - 0x16c], edx
+00016e16  a1d8db0110           mov eax, dword ptr [0x1001dbd8]
+00016e1b  898598feffff         mov dword ptr [ebp - 0x168], eax
+00016e21  8b0ddcdb0110         mov ecx, dword ptr [0x1001dbdc]
+00016e27  898d9cfeffff         mov dword ptr [ebp - 0x164], ecx
+00016e2d  668b15e0db0110       mov dx, word ptr [0x1001dbe0]
+00016e34  668995a0feffff       mov word ptr [ebp - 0x160], dx
+00016e3b  a1e4db0110           mov eax, dword ptr [0x1001dbe4]
+00016e40  8945e8               mov dword ptr [ebp - 0x18], eax
+00016e43  8b0de8db0110         mov ecx, dword ptr [0x1001dbe8]
+00016e49  894dec               mov dword ptr [ebp - 0x14], ecx
+00016e4c  8b15ecdb0110         mov edx, dword ptr [0x1001dbec]
+00016e52  8955f0               mov dword ptr [ebp - 0x10], edx
+00016e55  a1f0db0110           mov eax, dword ptr [0x1001dbf0]
+00016e5a  8945f4               mov dword ptr [ebp - 0xc], eax
+00016e5d  668b0df4db0110       mov cx, word ptr [0x1001dbf4]
+00016e64  66894df8             mov word ptr [ebp - 8], cx
+00016e68  8b15f8db0110         mov edx, dword ptr [0x1001dbf8]
+00016e6e  8995a4feffff         mov dword ptr [ebp - 0x15c], edx
+00016e74  a1fcdb0110           mov eax, dword ptr [0x1001dbfc]
+00016e79  8985a8feffff         mov dword ptr [ebp - 0x158], eax
+00016e7f  8b0d00dc0110         mov ecx, dword ptr [0x1001dc00]
+00016e85  898dacfeffff         mov dword ptr [ebp - 0x154], ecx
+00016e8b  8b1504dc0110         mov edx, dword ptr [0x1001dc04]
+00016e91  8995b0feffff         mov dword ptr [ebp - 0x150], edx
+00016e97  66a108dc0110         mov ax, word ptr [0x1001dc08]
+00016e9d  668985b4feffff       mov word ptr [ebp - 0x14c], ax
+00016ea4  8b0d0cdc0110         mov ecx, dword ptr [0x1001dc0c]
+00016eaa  894dd4               mov dword ptr [ebp - 0x2c], ecx
+00016ead  8b1510dc0110         mov edx, dword ptr [0x1001dc10]
+00016eb3  8955d8               mov dword ptr [ebp - 0x28], edx
+00016eb6  a114dc0110           mov eax, dword ptr [0x1001dc14]
+00016ebb  8945dc               mov dword ptr [ebp - 0x24], eax
+00016ebe  8b0d18dc0110         mov ecx, dword ptr [0x1001dc18]
+00016ec4  894de0               mov dword ptr [ebp - 0x20], ecx
+00016ec7  668b151cdc0110       mov dx, word ptr [0x1001dc1c]
+00016ece  668955e4             mov word ptr [ebp - 0x1c], dx
+00016ed2  a120dc0110           mov eax, dword ptr [0x1001dc20]
+00016ed7  8945c0               mov dword ptr [ebp - 0x40], eax
+00016eda  8b0d24dc0110         mov ecx, dword ptr [0x1001dc24]
+00016ee0  894dc4               mov dword ptr [ebp - 0x3c], ecx
+00016ee3  8b1528dc0110         mov edx, dword ptr [0x1001dc28]
+00016ee9  8955c8               mov dword ptr [ebp - 0x38], edx
+00016eec  a12cdc0110           mov eax, dword ptr [0x1001dc2c]
+00016ef1  8945cc               mov dword ptr [ebp - 0x34], eax
+00016ef4  668b0d30dc0110       mov cx, word ptr [0x1001dc30]
+00016efb  66894dd0             mov word ptr [ebp - 0x30], cx
+00016eff  8d9590feffff         lea edx, [ebp - 0x170]
+00016f05  52                   push edx
+00016f06  ff1578810110         call dword ptr [0x10018178]  ; MSVCR80.dll!_strlwr
+00016f0c  83c404               add esp, 4
+00016f0f  8d45e8               lea eax, [ebp - 0x18]
+00016f12  50                   push eax
+00016f13  ff1578810110         call dword ptr [0x10018178]  ; MSVCR80.dll!_strlwr
+00016f19  83c404               add esp, 4
+00016f1c  8d8da4feffff         lea ecx, [ebp - 0x15c]
+00016f22  51                   push ecx
+00016f23  ff1578810110         call dword ptr [0x10018178]  ; MSVCR80.dll!_strlwr
+00016f29  83c404               add esp, 4
+00016f2c  8d55d4               lea edx, [ebp - 0x2c]
+00016f2f  52                   push edx
+00016f30  ff1578810110         call dword ptr [0x10018178]  ; MSVCR80.dll!_strlwr
+00016f36  83c404               add esp, 4
+00016f39  8d45c0               lea eax, [ebp - 0x40]
+00016f3c  50                   push eax
+00016f3d  ff1578810110         call dword ptr [0x10018178]  ; MSVCR80.dll!_strlwr
+00016f43  83c404               add esp, 4
+00016f46  8d4dd4               lea ecx, [ebp - 0x2c]
+00016f49  51                   push ecx
+00016f4a  8d95b8feffff         lea edx, [ebp - 0x148]
+00016f50  52                   push edx
+00016f51  e8eaa0feff           call 0x10001040  ; ->0x1040
+00016f56  83c408               add esp, 8
+00016f59  85c0                 test eax, eax
+00016f5b  740f                 je 0x10016f6c
+00016f5d  b805000000           mov eax, 5
+00016f62  e98d000000           jmp 0x10016ff4  ; ->0x16ff4
+00016f67  e988000000           jmp 0x10016ff4  ; ->0x16ff4
+00016f6c  8d45c0               lea eax, [ebp - 0x40]
+00016f6f  50                   push eax
+00016f70  8d8db8feffff         lea ecx, [ebp - 0x148]
+00016f76  51                   push ecx
+00016f77  e8c4a0feff           call 0x10001040  ; ->0x1040
+00016f7c  83c408               add esp, 8
+00016f7f  85c0                 test eax, eax
+00016f81  7409                 je 0x10016f8c
+00016f83  b804000000           mov eax, 4
+00016f88  eb6a                 jmp 0x10016ff4  ; ->0x16ff4
+00016f8a  eb68                 jmp 0x10016ff4  ; ->0x16ff4
+00016f8c  8d95a4feffff         lea edx, [ebp - 0x15c]
+00016f92  52                   push edx
+00016f93  8d85b8feffff         lea eax, [ebp - 0x148]
+00016f99  50                   push eax
+00016f9a  e8a1a0feff           call 0x10001040  ; ->0x1040
+00016f9f  83c408               add esp, 8
+00016fa2  85c0                 test eax, eax
+00016fa4  7409                 je 0x10016faf
+00016fa6  b803000000           mov eax, 3
+00016fab  eb47                 jmp 0x10016ff4  ; ->0x16ff4
+00016fad  eb45                 jmp 0x10016ff4  ; ->0x16ff4
+00016faf  8d4de8               lea ecx, [ebp - 0x18]
+00016fb2  51                   push ecx
+00016fb3  8d95b8feffff         lea edx, [ebp - 0x148]
+00016fb9  52                   push edx
+00016fba  e881a0feff           call 0x10001040  ; ->0x1040
+00016fbf  83c408               add esp, 8
+00016fc2  85c0                 test eax, eax
+00016fc4  7409                 je 0x10016fcf
+00016fc6  b802000000           mov eax, 2
+00016fcb  eb27                 jmp 0x10016ff4  ; ->0x16ff4
+00016fcd  eb25                 jmp 0x10016ff4  ; ->0x16ff4
+00016fcf  8d8590feffff         lea eax, [ebp - 0x170]
+00016fd5  50                   push eax
+00016fd6  8d8db8feffff         lea ecx, [ebp - 0x148]
+00016fdc  51                   push ecx
+00016fdd  e85ea0feff           call 0x10001040  ; ->0x1040
+00016fe2  83c408               add esp, 8
+00016fe5  85c0                 test eax, eax
+00016fe7  7409                 je 0x10016ff2
+00016fe9  b801000000           mov eax, 1
+00016fee  eb04                 jmp 0x10016ff4  ; ->0x16ff4
+00016ff0  eb02                 jmp 0x10016ff4  ; ->0x16ff4
+00016ff2  33c0                 xor eax, eax
+00016ff4  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00016ff7  33cd                 xor ecx, ebp
+00016ff9  e8bdaffeff           call 0x10001fbb  ; ->0x1fbb
+00016ffe  8be5                 mov esp, ebp
+00017000  5d                   pop ebp
+00017001  c3                   ret 
+
+### 0x17010 @ RVA 0x17010  
+00017010  55                   push ebp
+00017011  8bec                 mov ebp, esp
+00017013  51                   push ecx
+00017014  894dfc               mov dword ptr [ebp - 4], ecx
+00017017  8b45fc               mov eax, dword ptr [ebp - 4]
+0001701a  833800               cmp dword ptr [eax], 0
+0001701d  7506                 jne 0x10017025
+0001701f  33c0                 xor eax, eax
+00017021  eb18                 jmp 0x1001703b  ; ->0x1703b
+00017023  eb16                 jmp 0x1001703b  ; ->0x1703b
+00017025  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00017028  833904               cmp dword ptr [ecx], 4
+0001702b  7d09                 jge 0x10017036
+0001702d  b801000000           mov eax, 1
+00017032  eb07                 jmp 0x1001703b  ; ->0x1703b
+00017034  eb05                 jmp 0x1001703b  ; ->0x1703b
+00017036  b802000000           mov eax, 2
+0001703b  8be5                 mov esp, ebp
+0001703d  5d                   pop ebp
+0001703e  c3                   ret 
+
+### 0x17090 @ RVA 0x17090  
+00017090  55                   push ebp
+00017091  8bec                 mov ebp, esp
+00017093  51                   push ecx
+00017094  894dfc               mov dword ptr [ebp - 4], ecx
+00017097  8b45fc               mov eax, dword ptr [ebp - 4]
+0001709a  833800               cmp dword ptr [eax], 0
+0001709d  750d                 jne 0x100170ac
+0001709f  8b4dfc               mov ecx, dword ptr [ebp - 4]
+000170a2  e829fdffff           call 0x10016dd0  ; ->0x16dd0
+000170a7  8b4dfc               mov ecx, dword ptr [ebp - 4]
+000170aa  8901                 mov dword ptr [ecx], eax
+000170ac  8be5                 mov esp, ebp
+000170ae  5d                   pop ebp
+000170af  c3                   ret 
+

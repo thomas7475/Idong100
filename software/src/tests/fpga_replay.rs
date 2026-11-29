@@ -30,7 +30,7 @@ use idong::protocol::fpga::{
 /// The 8-B reply frame the HAL accepts: magic 0x557f + ack 0x01 @+4
 /// (bytes 2/3 echo the command, 5..8 kept zero here).
 fn ok_reply(cmd: u16) -> Vec<u8> {
-    let mut b = fpga_step_frame(cmd, 0);
+    let mut b = fpga_step_frame(cmd, 0, 0);
     b[4] = 0x01;
     b.to_vec()
 }
@@ -81,13 +81,15 @@ fn happy_path_writes_the_exact_frames() {
         ]
     );
     // every frame byte-for-byte:
-    assert_eq!(m.writes[0], fpga_step_frame(0x0002, 0).to_vec(), "START");
-    assert_eq!(m.writes[1], fpga_step_frame(0x0102, 0).to_vec(), "QUERY_CFG");
+    assert_eq!(m.writes[0], fpga_step_frame(0x0002, 0, 0).to_vec(), "START");
+    assert_eq!(m.writes[1], fpga_step_frame(0x0102, 0, 0).to_vec(), "QUERY_CFG");
     assert_eq!(m.writes[2], fpga_send_announce(size).to_vec(), "announce");
     // the file goes out bit-reversed, in one raw write for this size
     assert_eq!(m.writes[3], fpga_bit_reverse(&image), "the reversed image");
-    assert_eq!(m.writes[4], fpga_step_frame(0x0302, 0).to_vec(), "END");
-    assert_eq!(m.writes[5], fpga_step_frame(0x0102, 1).to_vec(), "DONE");
+    assert_eq!(m.writes[4], fpga_step_frame(0x0302, 0, 0).to_vec(), "END");
+    assert_eq!(m.writes[5], fpga_step_frame(0x0102, 1, 0).to_vec(), "DONE");
+    // the turn-51 DONE correction: flags byte 1 at +4, trailing word 0
+    assert_eq!(m.writes[5], vec![0x7f, 0x55, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00]);
     assert_eq!(m.writes.len(), 6, "nothing else on the wire");
     // the QUERY_CFG reply travels to the report raw
     let mut expected = [0u8; 8];
@@ -152,7 +154,7 @@ fn silent_start_maps_to_vendor_reply_code_with_cause() {
 fn wrong_ack_maps_to_vendor_frame_code() {
     let image = vec![1u8; 64];
     // START acks, QUERY_CFG acks with a WRONG byte @+4 (0x00, not 0x01)
-    let mut bad = fpga_step_frame(0x0102, 0);
+    let mut bad = fpga_step_frame(0x0102, 0, 0);
     bad[4] = 0x00;
     let mut m = MockTransport::new(vec![reply(ok_reply(0x0002)), reply(bad.to_vec())]);
     let mut dl = FpgaDownload::new(&mut m);

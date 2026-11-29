@@ -37,9 +37,14 @@ pub const VERSION_BOOTLOADER: &str = "2600";
 /// Runtime version string (0471:2500, session-capable).
 pub const VERSION_RUNTIME: &str = "2619";
 
-/// The observed steady-state poll cycle (cap2/3/4): these commands
-/// rotate roughly every 7-10 s while no stream runs. The exact
-/// rotation order is engine-driven; the set is what the wire shows.
+/// The observed steady-state command rotation (cap2/3/4): these
+/// commands rotate roughly every 7-10 s while no stream runs. Turn 51
+/// decoded what they actually are - not generic polls but the bare
+/// fragments of the vendor's register-phase commands, re-sent by the
+/// engine's recovery loop: 0x0003 = FPGA_CFG_START, 0x0004 =
+/// CMOS_CFG_START, 0x0005 = GET_CAL_INFO_START, 0x000D = the
+/// device-state query, 0x0404 = CMOS_CFG_END, 0x040F = the LED-family
+/// command. The device answers any of them at any time.
 pub const POLL_CYCLE: [u16; 6] = [0x0003, 0x0004, 0x0005, 0x000D, 0x0404, 0x040F];
 
 /// Where the transport layer should take over again:
@@ -180,6 +185,18 @@ impl<'a> Session<'a> {
         Ok(SessionInfo { device_id, code_a, code_b, calibration, recoveries: 0 })
     }
 
+    /// Turn 51: wrap an ALREADY-initialized transport (identity and
+    /// register phase done by an earlier connect on the same transport)
+    /// for the Gen-2 blob-record flow - [`Self::blob_begin`] /
+    /// [`Self::poll_stream_raw`]. No wire traffic happens here.
+    pub fn wrap(transport: &'a mut dyn Transport) -> Self {
+        Session {
+            inner: RuntimeSession::new(transport),
+            phase: Phase::Runtime,
+            info: SessionInfo::default(),
+        }
+    }
+
     /// One steady-state poll round (the observed cycle set). Errors
     /// mean the device went away - call [`Self::recover`] with a
     /// fresh transport.
@@ -193,6 +210,18 @@ impl<'a> Session<'a> {
     /// One `0x0205` stream poll (30 Hz while video runs).
     pub fn poll_stream(&mut self) -> Result<StreamPollState> {
         self.inner.poll_stream()
+    }
+
+    /// Turn 51: GET_CAL_INFO_START - opens the Gen-2 blob record flow
+    /// (see [`RuntimeSession::blob_begin`]).
+    pub fn blob_begin(&mut self) -> Result<()> {
+        self.inner.blob_begin()
+    }
+
+    /// Turn 51: one 64-B blob-record read, keeping the raw record
+    /// (see [`RuntimeSession::poll_stream_raw`]).
+    pub fn poll_stream_raw(&mut self) -> Result<(StreamPollState, Vec<u8>)> {
+        self.inner.poll_stream_raw()
     }
 
     /// The collected session info.
@@ -273,8 +302,10 @@ mod tests {
 
     #[test]
     fn connect_on_runtime_collects_info_and_inits() {
-        // The session script (cap3 order): device ID, code A, code B,
-        // calibration, CMOS tables.
+        // The session script (cap7 order, turn 51): device ID, code A,
+        // code B, calibration, then the full vendor register phase (both
+        // CMOS sensors framed 0x0004..0x0404 + the FPGA register table
+        // framed 0x0003..0x0303).
         let dev = b"AB460DC8BA12C6840B49CD5786C329DD";
         let mut id33 = dev.to_vec();
         id33.push(0x50); // byte-sum checksum of the 32 chars
@@ -286,25 +317,7 @@ mod tests {
         let mut b5 = b"2613".to_vec();
         b5.push(0xCC);
         let mut script = vec![reply(id33), reply(a5), reply(b5), reply(calib)];
-        // CMOS init replies: table echo x2 forms x2, chunk echoes x12,
-        // end ack. The replies only need the right reply-code shape.
-        for _ in 0..2 {
-            script.push(reply(vec![0x7F, 0x55, 0x04, 0x01, 0x01, 0x00, 0x00, 0x00]));
-            let mut rb = vec![0x7F, 0x55, 0x04, 0x02, 0x01, 0x00, 0x00, 0x00];
-            rb.extend(std::iter::repeat_n(0, 56));
-            script.push(reply(rb));
-        }
-        for _ in 0..crate::protocol::runtime::CMOS_REG8_CHUNKS.len() {
-            // per chunk: write 0x0103 -> reply 0x0103, then write
-            // 0x0203 -> reply 0x0203 (the observed pair order)
-            let mut r1 = vec![0x7F, 0x55, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00];
-            r1.extend(std::iter::repeat_n(0, 8));
-            script.push(reply(r1));
-            let mut r2 = vec![0x7F, 0x55, 0x03, 0x02, 0x01, 0x00, 0x00, 0x00];
-            r2.extend(std::iter::repeat_n(0, 8));
-            script.push(reply(r2));
-        }
-        script.push(reply(vec![0x7F, 0x55, 0x03, 0x03, 0x01, 0x00, 0x00, 0x00]));
+        script.extend(init_cmos_script());
         let mut m = MockTransport::new(script);
         let s = Session::connect(&mut m, Phase::Runtime, &[], false).unwrap();
         let info = s.info();
@@ -322,6 +335,9 @@ mod tests {
             m.writes[1],
             vec![0x7F, 0x55, 0x07, 0x01, 0x00, 0x00, 0x00, 0x04, 0x03, 0x22, 0x00, 0x05]
         );
+        // the register phase starts with the sensor-2 CMOS_CFG_START
+        assert_eq!(m.writes[4], vec![0x7F, 0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(m.writes.len(), 4 + 26, "identity 4 + the register phase 26");
     }
 
     #[test]
@@ -372,21 +388,7 @@ mod tests {
         let mut b5 = b"2613".to_vec();
         b5.push(0xCC);
         let mut script = vec![reply(id33), reply(a5), reply(b5), reply(calib)];
-        for _ in 0..2 {
-            script.push(reply(vec![0x7F, 0x55, 0x04, 0x01, 0x01, 0x00, 0x00, 0x00]));
-            let mut rb = vec![0x7F, 0x55, 0x04, 0x02, 0x01, 0x00, 0x00, 0x00];
-            rb.extend(std::iter::repeat_n(0, 56));
-            script.push(reply(rb));
-        }
-        for _ in 0..crate::protocol::runtime::CMOS_REG8_CHUNKS.len() {
-            let mut r1 = vec![0x7F, 0x55, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00];
-            r1.extend(std::iter::repeat_n(0, 8));
-            script.push(reply(r1));
-            let mut r2 = vec![0x7F, 0x55, 0x03, 0x02, 0x01, 0x00, 0x00, 0x00];
-            r2.extend(std::iter::repeat_n(0, 8));
-            script.push(reply(r2));
-        }
-        script.push(reply(vec![0x7F, 0x55, 0x03, 0x03, 0x01, 0x00, 0x00, 0x00]));
+        script.extend(init_cmos_script());
         // six poll replies
         for i in 0..6 {
             let mut rb = vec![0x7F, 0x55];
@@ -408,5 +410,42 @@ mod tests {
             assert_eq!(u16::from_le_bytes([w[2], w[3]]), cmd);
             assert!(matches!(w[4], 0x00));
         }
+    }
+
+    /// Turn 51: the golden script of the vendor register phase (cap7,
+    /// t=53.0-55.7 - per sensor 0x0004, both table writes, both
+    /// readback echoes, 0x0404; then 0x0003, all 0x0103 acks, all
+    /// 0x0203 echoes, 0x0303).
+    fn init_cmos_script() -> Vec<crate::mock::Scripted> {
+        use crate::protocol::runtime::{
+            CMD_CMOS_CFG_END, CMD_CMOS_CFG_START, CMD_CONFIG_END, CMD_FPGA_CFG_START, CMD_REG8,
+            CMD_REG_TABLE, CMOS_REG8_CHUNKS, CMOS_TABLE_24, CMOS_TABLE_56,
+        };
+        let ack =
+            |cmd: u16| reply(vec![0x7F, 0x55, cmd as u8, (cmd >> 8) as u8, 0x01, 0x00, 0x00, 0x00]);
+        let mut script = Vec::new();
+        for _sensor in [2u8, 3u8] {
+            script.push(ack(CMD_CMOS_CFG_START));
+            for _table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                script.push(ack(CMD_REG_TABLE));
+            }
+            for table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                let mut r = vec![0x7F, 0x55, 0x04, 0x02, 0x01, 0x00, 0x00, table.len() as u8];
+                r.extend_from_slice(table);
+                script.push(reply(r));
+            }
+            script.push(ack(CMD_CMOS_CFG_END));
+        }
+        script.push(ack(CMD_FPGA_CFG_START));
+        for _chunk in CMOS_REG8_CHUNKS {
+            script.push(ack(CMD_REG8));
+        }
+        for chunk in CMOS_REG8_CHUNKS {
+            let mut r = vec![0x7F, 0x55, 0x03, 0x02, 0x01, 0x00, 0x00, chunk.len() as u8];
+            r.extend_from_slice(chunk);
+            script.push(reply(r));
+        }
+        script.push(ack(CMD_CONFIG_END));
+        script
     }
 }

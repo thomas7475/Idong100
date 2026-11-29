@@ -19,15 +19,32 @@
 //! re-enumerates as 0471:2500 (the image at 0x8000 runs, ~4 s)
 //!   0x0008         -> "2619"      (app version)
 //!   0x0107 EEPROM reads (calibration 121 B, "000T", "2613")
-//!   0x0104/0x0204 CMOS register tables, 0x0103/0x0203 chunks, 0x0303
-//!   polls: 0x0003/0x0004/0x0005/0x000d/0x0404, calibration re-read ~10 s
+//!   CMOS_CFG:  0x0004 -> 0x0104 c=2 (56+24 B) + 0x0204 readback -> 0x0404
+//!              0x0004 -> 0x0104 c=3 (56+24 B) + 0x0204 readback -> 0x0404
+//!   FPGA_CFG:  0x0003 -> 0x0103 x6 (46 B) -> 0x0203 readback -> 0x0303
+//!   0x0005 GET_CAL_INFO_START, then 0x0205 blob records at USBComFPS
+//!   steady state: 0x000d + 0x040f pairs ~1.4 s, 0x0005 ~10 s
 //! ```
 //!
 //! The same `7F 55` framing carries both phases; the transport must be
-//! re-opened when the device re-enumerates (2600 -> 2500). NO DSP or
-//! FPGA upload exists on the wire (0 PU/OD frames in ~2900 records;
-//! `ens_code.ldr` and `A_a_v4.4_BG0313.bit` never appear) - the DSP and
-//! FPGA are not loaded by the host for this unit.
+//! re-opened when the device re-enumerates (2600 -> 2500).
+//!
+//! # Turn 51: the platform decode - why no FPGA upload is on the wire
+//!
+//! `A_a_v4.4_BG0313.bit` NEVER appears on the wire of this unit (zero
+//! `7f 55 02 xx` frames and zero bulk writes > 64 B in every capture,
+//! including three COMPLETE vendor connect cycles in cap7) - and that
+//! is CORRECT: the captured unit is 2nd-generation hardware
+//! ([`crate::Platform`]), and on generation 2 the vendor
+//! `xeyezHal_DownLoadFpga` dispatches to a NO-OP that returns success
+//! (@0x14ba0: platform 2 -> `mov eax, 1; ret`). The FPGA is configured
+//! from an on-board PROM (which is why video streams with no host
+//! download), the `ens_code.ldr` DSP loader and the whole PU/OD EP
+//! 0x83/0x03 record plane are generation-1 paths, and the marker
+//! records of this unit flow as 64-B `0x0205` blob reads on the
+//! SESSION plane (see [`CMD_BLOB_DATA`]). The turn-50 conclusion "the
+//! vendor re-downloads the volatile bitstream on every open" was the
+//! generation-1 branch - never taken on this machine.
 //!
 //! # Turn-28 command-ID naming (big-endian reading of the same bytes)
 //!
@@ -84,9 +101,13 @@ pub const RT_ARG_MAX: usize = 56;
 pub const CMD_GET_VERSION: u16 = 0x0008;
 /// Begin image download. Args: `<size u16 BE>`; reply code 0x02.
 pub const CMD_BEGIN: u16 = 0x0101;
-/// Register write, 8-B chunks (fire and forget).
+/// FPGA register write, 8-B chunks (the `Rolling/Global_*_Fpga` tables;
+/// our constant [`CMOS_REG8_CHUNKS`] is `30fps_1/30fps_Global_blob_1LED.dat`,
+/// byte-verified turn 51).
 pub const CMD_REG8: u16 = 0x0103;
-/// Register-table write (56-B or 24-B tables, flags byte 0x02).
+/// CMOS register-table write (56-B + 24-B tables; the byte at frame
+/// offset +4 is the SENSOR index - 2 or 3, one per sensor, formerly
+/// misread as a plain `flags` byte - turn 51).
 pub const CMD_REG_TABLE: u16 = 0x0104;
 /// EEPROM read. Args: `<offset u16 BE> <length u16 BE>`; reply is RAW
 /// data of `length` bytes plus a 1-B sum checksum.
@@ -94,36 +115,56 @@ pub const CMD_EEPROM_READ: u16 = 0x0107;
 /// Verify image: args `<0x8000> <size u16 BE>`; after the `00 04` reply
 /// the device streams the whole image back as raw 64-B blocks.
 pub const CMD_VERIFY: u16 = 0x0201;
-/// Register write with readback (reply echoes the 8 B, last byte may
+/// FPGA register readback (reply echoes the 8 B, last byte may
 /// differ - the re-read register value).
 pub const CMD_REG8_RB: u16 = 0x0203;
-/// Register-table write with readback (reply echoes the table).
+/// CMOS register-table readback (reply echoes the table); the +4 byte
+/// is the sensor index, exactly like [`CMD_REG_TABLE`].
 pub const CMD_REG_TABLE_RB: u16 = 0x0204;
 /// Key write after download: the constant 8-B key [`COMMIT_KEY`].
 pub const CMD_KEY: u16 = 0x0301;
-/// End of the configuration phase.
+/// FPGA_CFG_END (`0x0303`): closes the FPGA register-table phase.
 pub const CMD_CONFIG_END: u16 = 0x0303;
 /// Launch: makes the device restart into the downloaded image (~4 s,
 /// re-enumerates, version then answers "2619").
 pub const CMD_LAUNCH: u16 = 0x0401;
-/// Poll after the register writes.
-pub const CMD_POLL_0404: u16 = 0x0404;
-/// Poll (cap2 only, last 15 s of the session).
-pub const CMD_POLL_040F: u16 = 0x040f;
-/// Session polls, empty body, `00 00` reply.
-pub const CMD_POLL_0003: u16 = 0x0003;
-/// Session poll; the device needs ~1.2 s to answer.
-pub const CMD_POLL_0004: u16 = 0x0004;
-/// Session poll (flush).
-pub const CMD_POLL_0005: u16 = 0x0005;
-/// Session poll.
-pub const CMD_POLL_000D: u16 = 0x000d;
-/// Turn 35: **stream-state poll** - sent at ~30 Hz while video streams
-/// on EP 0x85 (2,963 requests in the 120-s xEyeThirdLens capture). Empty
-/// request body; the reply is a fixed 64-B record whose body carries the
-/// video frame counter - see [`crate::protocol::video::StreamPollState`]
-/// and [`RuntimeSession::poll_stream`].
-pub const CMD_STREAM_POLL: u16 = 0x0205;
+/// CMOS_CFG_END (`0x0404`): closes one sensor's CMOS table phase; the
+/// steady state re-sends it bare alongside [`CMD_STATE_QUERY`].
+pub const CMD_CMOS_CFG_END: u16 = 0x0404;
+/// Turn 51: the LED-family command `0x040f` - the steady state sends it
+/// paired with [`CMD_STATE_QUERY`] roughly every 1.4 s (observed in
+/// cap7; exact role still open - the vendor logs "Led_WR_TABLE" in the
+/// Gen-1 LED step of the same family).
+pub const CMD_LED_040F: u16 = 0x040f;
+/// FPGA_CFG_START (`0x0003`): opens the FPGA register-table phase that
+/// [`CMD_REG8`]/[`CMD_REG8_RB`] chunks then fill (CmosInit/FpgaCfg p2
+/// impls @0x6960/@0x6860, both disassembled turn 51; wire-proven in
+/// cap7: 0x0003 -> 0x0103 x6 -> 0x0203 x6 -> 0x0303).
+pub const CMD_FPGA_CFG_START: u16 = 0x0003;
+/// CMOS_CFG_START (`0x0004`): powers one CMOS sensor up - the reply
+/// needs ~1.2 s (the sensor settle), the vendor allows 5 s. The byte
+/// at frame offset +4 of the following table frames is the SENSOR
+/// INDEX (2 then 3, one per sensor - earlier decoded as a plain flag).
+pub const CMD_CMOS_CFG_START: u16 = 0x0004;
+/// Turn 51: GET_CAL_INFO_START (`0x0005`, GetBlobBegin @0x8870, word
+/// 0) - opens the blob record flow; on the steady state (no game
+/// running) the engine re-sends it roughly every 10 s.
+pub const CMD_BLOB_BEGIN: u16 = 0x0005;
+/// Turn 51: the device-state query (`0x000d`) - the p2 open's post-flash
+/// wait loop polls it (up to 20 x 1 s) until the device reports state 5
+/// (runtime); the steady state re-sends it paired with [`CMD_LED_040F`].
+pub const CMD_STATE_QUERY: u16 = 0x000d;
+/// Turn 35/51: **the blob-record read** (`0x0205`, GetBlobData/GetImageData
+/// p2 impls) - the 2nd-generation marker-record command. Sent at ~30 Hz
+/// while a vendor app runs (2,963 requests in the 120-s xEyeThirdLens
+/// capture, with real 64-B records); the earlier "stream poll" reading
+/// was the frame counter in the same reply
+/// (see [`crate::protocol::video::StreamPollState`]). Empty request
+/// body; the reply is a fixed 64-B record.
+pub const CMD_BLOB_DATA: u16 = 0x0205;
+
+/// Turn 51 compatibility alias: the old "stream poll" name.
+pub const CMD_STREAM_POLL: u16 = CMD_BLOB_DATA;
 
 /// Image load address inside the 8051 (verify args, every capture).
 pub const IMAGE_BASE: u16 = 0x8000;
@@ -230,11 +271,14 @@ impl RtFrame {
         Ok(RtFrame { cmd, reply: false, flags, body })
     }
 
-    /// Build a table-write request (flags 0x02, raw args without the
-    /// length prefix - the 0x38/0x18 prefix IS the alen byte).
-    pub fn table_request(cmd: u16, table: &[u8]) -> Result<Self> {
-        // Observed table frames: body = 00 <alen> <table>, flags 0x02.
-        Self::request(cmd, 0x02, table)
+    /// Build a table-write request (flags byte = the SENSOR index 2/3,
+    /// raw args without the length prefix - the 0x38/0x18 prefix IS the
+    /// alen byte). Turn 51: the +4 byte is the CMOS sensor index, not a
+    /// flag (the vendor `CMOS0_WRITE_REG` @0x4de0 passes its caller's
+    /// index there - observed 2 then 3, one per sensor).
+    pub fn table_request(cmd: u16, sensor: u8, table: &[u8]) -> Result<Self> {
+        // Observed table frames: body = 00 <alen> <table>, flags = sensor.
+        Self::request(cmd, sensor, table)
     }
 
     /// Encode to wire bytes.
@@ -600,29 +644,76 @@ impl<'a> RuntimeSession<'a> {
         Ok(EDITION_LETTERS.contains(&letter))
     }
 
-    /// The observed register-init phase: 0x0104/0x0204 table pairs,
-    /// 0x0103/0x0203 chunk pairs, 0x0303 end. Readback replies are
-    /// checked for shape only (the 0x0203 readback's last byte is a
-    /// live register value and may differ - observed 00 -> 02).
+    /// The full vendor register phase, exactly as the 2nd-generation
+    /// `CmosInit`/`FpgaCfg` (@0x6a50/@0x6860, both disassembled turn
+    /// 51) put it on the wire (cap7, three complete observations,
+    /// t=53.0-55.7 + t=224.6-228.7; byte-verified against the ini
+    /// table files):
+    ///
+    /// ```text
+    /// per CMOS sensor (index 2, then 3):
+    ///   0x0004 CMOS_CFG_START  -> ack (the reply needs ~1.2 s: the
+    ///                              sensor powers up before it)
+    ///   0x0104 <sensor> 56-B   -> ack     (30fps_Global_0316_Cmos
+    ///   0x0104 <sensor> 24-B   -> ack      .txt, part 1/2)
+    ///   0x0204 <sensor> 56-B   -> 56-B echo
+    ///   0x0204 <sensor> 24-B   -> 24-B echo
+    ///   0x0404 CMOS_CFG_END    -> ack
+    /// FPGA register table (30fps_Global_blob_1LED.dat, 46 B):
+    ///   0x0003 FPGA_CFG_START  -> ack
+    ///   0x0103 x6 (8-B chunks, last 6 B) -> acks   (ALL writes first)
+    ///   0x0203 x6                              -> echoes (then reads)
+    ///   0x0303 FPGA_CFG_END    -> ack
+    /// ```
+    ///
+    /// Readback replies are checked for shape only (the 0x0203
+    /// readback's last byte is a live register value and may differ -
+    /// observed 00 -> 02). The old pre-turn-51 form sent the table
+    /// bodies WITHOUT the 0x0004/0x0404/0x0003 framing and only for
+    /// ONE sensor - the bench answered everything, but the device-side
+    /// state machine never saw a complete vendor register phase.
     pub fn init_cmos(&mut self) -> Result<()> {
-        for table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
-            let req = RtFrame::table_request(CMD_REG_TABLE, table)?;
+        for sensor in [2u8, 3u8] {
+            // CMOS_CFG_START (the slow ~1.2 s reply is the sensor settle)
+            let req = RtFrame::request(CMD_CMOS_CFG_START, 0, &[])?;
             self.write_frame(&req)?;
-            self.read_until_reply(CMD_REG_TABLE)?;
-            let req = RtFrame::table_request(CMD_REG_TABLE_RB, table)?;
-            self.write_frame(&req)?;
-            let (rep, _) = self.read_until_reply(CMD_REG_TABLE_RB)?;
-            // reply body: 00 00 <echo...>
-            if rep.body.len() < 2 + table.len() {
-                return Err(
-                    ProtocolError::Short { need: 2 + table.len(), have: rep.body.len() }.into()
-                );
+            self.read_until_reply(CMD_CMOS_CFG_START)?;
+
+            // both table parts written, then both read back (vendor order)
+            for table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                let req = RtFrame::table_request(CMD_REG_TABLE, sensor, table)?;
+                self.write_frame(&req)?;
+                self.read_until_reply(CMD_REG_TABLE)?;
             }
+            for table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                let req = RtFrame::table_request(CMD_REG_TABLE_RB, sensor, table)?;
+                self.write_frame(&req)?;
+                let (rep, _) = self.read_until_reply(CMD_REG_TABLE_RB)?;
+                if rep.body.len() < 2 + table.len() {
+                    return Err(ProtocolError::Short {
+                        need: 2 + table.len(),
+                        have: rep.body.len(),
+                    }
+                    .into());
+                }
+            }
+
+            let req = RtFrame::request(CMD_CMOS_CFG_END, 0, &[])?;
+            self.write_frame(&req)?;
+            self.read_until_reply(CMD_CMOS_CFG_END)?;
         }
+
+        // FPGA_CFG: START, all writes, then all readbacks, then END
+        let req = RtFrame::request(CMD_FPGA_CFG_START, 0, &[])?;
+        self.write_frame(&req)?;
+        self.read_until_reply(CMD_FPGA_CFG_START)?;
+
         for chunk in CMOS_REG8_CHUNKS {
             let req = RtFrame::request(CMD_REG8, 0, chunk)?;
             self.write_frame(&req)?;
             self.read_until_reply(CMD_REG8)?;
+        }
+        for chunk in CMOS_REG8_CHUNKS {
             let req = RtFrame::request(CMD_REG8_RB, 0, chunk)?;
             self.write_frame(&req)?;
             let (rep, _) = self.read_until_reply(CMD_REG8_RB)?;
@@ -632,13 +723,15 @@ impl<'a> RuntimeSession<'a> {
                 );
             }
         }
+
         let req = RtFrame::request(CMD_CONFIG_END, 0, &[])?;
         self.write_frame(&req)?;
         self.read_until_reply(CMD_CONFIG_END)?;
         Ok(())
     }
 
-    /// One of the empty polls (0x0003/0x0004/0x0005/0x000d/0x0404).
+    /// One of the config-fragment commands the vendor's steady state
+    /// re-sends (`0x0003`/`0x0004`/`0x0005`/`0x000d`/`0x0404`/`0x040f`).
     pub fn poll(&mut self, cmd: u16) -> Result<()> {
         let req = RtFrame::request(cmd, 0, &[])?;
         self.write_frame(&req)?;
@@ -646,8 +739,22 @@ impl<'a> RuntimeSession<'a> {
         Ok(())
     }
 
-    /// Turn 35: the stream-state poll (cmd `0x0205`), sent at ~30 Hz while
-    /// video streams on EP 0x85. The reply is a fixed 64-B record:
+    /// Turn 51: GET_CAL_INFO_START (`0x0005`, word 0 - GetBlobBegin
+    /// @0x8870). Opens the blob record flow of the 2nd-generation
+    /// plane: the vendor sends this once per connect at the end of
+    /// `McuManager25::connect` (`_InitBlobUpload`), and the steady
+    /// state re-sends it roughly every 10 s while no data consumer is
+    /// attached. Follow with [`Self::poll_stream`] reads at ~30 Hz.
+    pub fn blob_begin(&mut self) -> Result<()> {
+        let req = RtFrame::request(CMD_BLOB_BEGIN, 0, &[])?;
+        self.write_frame(&req)?;
+        self.read_until_reply(CMD_BLOB_BEGIN)?;
+        Ok(())
+    }
+
+    /// The blob-record read (cmd `0x0205`, GetBlobData), sent at ~30 Hz
+    /// while the vendor's data thread runs. The reply is a fixed 64-B
+    /// record:
     ///
     /// ```text
     /// 7F 55 05 02 01 00 | 00 <code> <frame_no LE u32> <aux 4> ... zeros ...
@@ -670,12 +777,28 @@ impl<'a> RuntimeSession<'a> {
         let (rep, _) = self.read_until_reply(CMD_STREAM_POLL)?;
         crate::protocol::video::StreamPollState::parse(&rep.body)
     }
+
+    /// [`Self::poll_stream`] keeping the raw 64-B record (the blob
+    /// payload beyond the frame counter is still being decoded - the
+    /// bench saves these for offline analysis).
+    pub fn poll_stream_raw(
+        &mut self,
+    ) -> Result<(crate::protocol::video::StreamPollState, Vec<u8>)> {
+        let req = RtFrame::request(CMD_STREAM_POLL, 0, &[])?;
+        self.write_frame(&req)?;
+        let (rep, _) = self.read_until_reply(CMD_STREAM_POLL)?;
+        let state = crate::protocol::video::StreamPollState::parse(&rep.body)?;
+        let mut record = rep.encode();
+        record.truncate(crate::protocol::BLOB_RECORD_LEN);
+        Ok((state, record))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock::{reply, MockTransport};
+    use crate::protocol::video::StreamPollState;
 
     #[test]
     fn frame_roundtrip_request() {
@@ -689,7 +812,7 @@ mod tests {
     #[test]
     fn frame_roundtrip_table() {
         // cap3 rec 1455: 7f 55 04 01 02 00 00 38 <56 B>
-        let f = RtFrame::table_request(CMD_REG_TABLE, &CMOS_TABLE_56).unwrap();
+        let f = RtFrame::table_request(CMD_REG_TABLE, 2, &CMOS_TABLE_56).unwrap();
         let b = f.encode();
         assert_eq!(&b[..6], &[0x7f, 0x55, 0x04, 0x01, 0x02, 0x00]);
         assert_eq!(b.len(), 64);
@@ -722,7 +845,7 @@ mod tests {
         // (the bench-hang class fixed for the kit-36 .bat files too).
         let mut m = MockTransport::new(vec![]);
         let mut s = RuntimeSession::new(&mut m);
-        let err = s.poll(CMD_POLL_0003).unwrap_err();
+        let err = s.poll(CMD_FPGA_CFG_START).unwrap_err();
         assert!(matches!(err, IdongError::Protocol(ProtocolError::ReadTimeout(_))));
         drop(s);
         assert_eq!(m.exhausted_reads(), REPLY_EMPTY_BUDGET as usize);
@@ -737,7 +860,7 @@ mod tests {
         script.push(reply(vec![0x7f, 0x55, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00]));
         let mut m = MockTransport::new(script);
         let mut s = RuntimeSession::new(&mut m);
-        s.poll(CMD_POLL_0003).unwrap();
+        s.poll(CMD_FPGA_CFG_START).unwrap();
     }
 
     #[test]
@@ -820,5 +943,120 @@ mod tests {
         assert_eq!(s.get_version().unwrap(), "2619");
         drop(s);
         assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    // ---- turn 51: the platform decode + the blob flow frames ----
+
+    #[test]
+    fn platform_decode_matches_the_vendor_pid_table() {
+        use crate::protocol::{Platform, PID_BOOTLOADER, PID_RUNTIME, PID_V10, PID_V20, PID_V21};
+        // the vendor getter (0x17010): raw 1..3 = gen 1, >= 4 = gen 2
+        assert_eq!(Platform::from_pid(PID_V10), Some(Platform::Gen1)); // 0x0666 -> 1
+        assert_eq!(Platform::from_pid(PID_V20), Some(Platform::Gen1)); // 0x0668 -> 2
+        assert_eq!(Platform::from_pid(PID_V21), Some(Platform::Gen1)); // 0x2100 -> 3
+        assert_eq!(Platform::from_pid(PID_BOOTLOADER), Some(Platform::Gen2)); // 0x2600 -> 4
+        assert_eq!(Platform::from_pid(PID_RUNTIME), Some(Platform::Gen2)); // 0x2500 -> 5
+        assert_eq!(Platform::from_pid(0x1234), None, "unknown PID: no platform");
+    }
+
+    #[test]
+    fn blob_begin_sends_the_get_cal_info_start_frame() {
+        // cap7 t=57.10: OUT 7f 55 05 00 00 00 00 00 -> IN ack
+        let mut m =
+            MockTransport::new(vec![reply(vec![0x7f, 0x55, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00])]);
+        let mut s = RuntimeSession::new(&mut m);
+        s.blob_begin().unwrap();
+        drop(s);
+        assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(CMD_BLOB_BEGIN, 0x0005);
+        assert_eq!(CMD_BLOB_DATA, 0x0205);
+        assert_eq!(CMD_STREAM_POLL, CMD_BLOB_DATA, "the old alias keeps compiling");
+    }
+
+    #[test]
+    fn poll_stream_raw_keeps_the_whole_64b_record() {
+        // The turn-35 ThirdLens observation: a real 0x0205 record with
+        // code 04 (a new frame) and the frame counter 0x00006d1b.
+        let mut body = vec![0x00, 0x04, 0x1b, 0x6d, 0x00, 0x00, 0x6e, 0x23];
+        body.extend(std::iter::repeat_n(0, 26));
+        body.extend_from_slice(&StreamPollState::TRAILER_NEW);
+        let mut reply = vec![0x7f, 0x55, 0x05, 0x02, 0x01, 0x00];
+        reply.extend_from_slice(&body);
+        reply.resize(64, 0);
+        let mut m = MockTransport::new(vec![crate::mock::reply(reply)]);
+        let mut s = RuntimeSession::new(&mut m);
+        let (state, record) = s.poll_stream_raw().unwrap();
+        drop(s);
+        assert!(state.new_frame);
+        assert_eq!(state.frame_no, 0x6d1b);
+        assert_eq!(record.len(), 64);
+        assert_eq!(&record[..6], &[0x7f, 0x55, 0x05, 0x02, 0x01, 0x00]);
+        assert_eq!(&record[6..8], &[0x00, 0x04]);
+        assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn init_cmos_sends_the_vendor_framing() {
+        // The cap7 wire shape: per sensor a 0x0004 START, both table
+        // writes, both readbacks, a 0x0404 END; then 0x0003, all 0x0103
+        // chunks, all 0x0203 readbacks, 0x0303.
+        let mut script: Vec<crate::mock::Scripted> = Vec::new();
+        let ack =
+            |cmd: u16| reply(vec![0x7f, 0x55, cmd as u8, (cmd >> 8) as u8, 0x01, 0x00, 0x00, 0x00]);
+        for _sensor in [2u8, 3u8] {
+            script.push(ack(CMD_CMOS_CFG_START));
+            for _table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                script.push(ack(CMD_REG_TABLE));
+            }
+            for table in [&CMOS_TABLE_56[..], &CMOS_TABLE_24[..]] {
+                let mut r = vec![0x7f, 0x55, 0x04, 0x02, 0x01, 0x00, 0x00, table.len() as u8];
+                r.extend_from_slice(table);
+                script.push(reply(r));
+            }
+            script.push(ack(CMD_CMOS_CFG_END));
+        }
+        script.push(ack(CMD_FPGA_CFG_START));
+        for _chunk in CMOS_REG8_CHUNKS {
+            script.push(ack(CMD_REG8));
+        }
+        for chunk in CMOS_REG8_CHUNKS {
+            let mut r = vec![0x7f, 0x55, 0x03, 0x02, 0x01, 0x00, 0x00, chunk.len() as u8];
+            r.extend_from_slice(chunk);
+            script.push(reply(r));
+        }
+        script.push(ack(CMD_CONFIG_END));
+        let mut m = MockTransport::new(script);
+        let mut s = RuntimeSession::new(&mut m);
+        s.init_cmos().unwrap();
+        drop(s);
+
+        // The wire skeleton: 2x (START, W56, W24, R56, R24, END) then
+        // (FSTART, W x6, R x6, FEND) = 2*6 + 14 = 26 writes.
+        assert_eq!(m.writes.len(), 26, "the vendor register phase write count");
+        // sensor 2's START, then the 56-B table write with the sensor byte
+        assert_eq!(m.writes[0], vec![0x7f, 0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(m.writes[1].len(), 64);
+        assert_eq!(&m.writes[1][..4], &[0x7f, 0x55, 0x04, 0x01]);
+        assert_eq!(m.writes[1][4], 2, "the sensor index at +4");
+        assert_eq!(m.writes[1][7], 0x38);
+        assert_eq!(&m.writes[1][8..], &CMOS_TABLE_56[..]);
+        // the second sensor's START + table carry index 3
+        assert_eq!(m.writes[6], vec![0x7f, 0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(m.writes[7][4], 3, "sensor 3 at +4");
+        // the FPGA phase: START then the first 8-B register chunk
+        assert_eq!(m.writes[12], vec![0x7f, 0x55, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(
+            m.writes[13],
+            vec![
+                0x7f, 0x55, 0x03, 0x01, 0x00, 0x00, 0x00, 0x08, 0x02, 0x0a, 0x20, 0x10, 0x28, 0x10,
+                0x06, 0x00,
+            ]
+        );
+        // ALL writes before the first readback (the vendor order)
+        assert_eq!(m.writes[19][2..4], [0x03, 0x02], "the first 0x0203 readback");
+        assert_eq!(m.writes[18][2..4], [0x03, 0x01], "the last write before it is still a 0x0103");
+        // and the closing END
+        assert_eq!(m.writes[25], vec![0x7f, 0x55, 0x03, 0x03, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(m.exhausted_reads(), 0, "the script fully consumed");
     }
 }

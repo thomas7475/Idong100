@@ -1,20 +1,26 @@
-//! The FPGA bitstream download (turn 50) - the missing bring-up step
-//! between the 7F 55 session init and the record plane.
+//! The FPGA bitstream download (turn 50, corrected turn 51) - the
+//! **generation-1-only** bring-up step between the 7F 55 session init
+//! and the record plane.
 //!
-//! Source: xeyezHal.dll v2.6.0.6, disassembled this turn (scripts
-//! `research/scripts/dis50_hal.py`, artifacts
-//! `research/idong100/agents/22-turn50/`). The chain:
+//! Source: xeyezHal.dll v2.6.0.6, disassembled turns 50-51 (scripts
+//! `research/scripts/dis50_hal.py` + the turn-51 pass, artifacts
+//! `research/idong100/agents/22-turn50/` and
+//! `research/idong100/agents/23-turn51/`). The chain:
 //!
 //! ```text
 //! xEyeUSB.dll McuManager25::connect (VA 0x10006500, turn 33)
 //!   -> GetPrivateProfileStringA("Config", "BitFile", "", ... ".\\xEyeUsb.ini")
 //!   -> xeyezHal_SetFpgaFile(name)            [dispatch impl 0xbd10]
-//!   -> xeyezHal_StartFlow()                  [dispatch @0x16300 -> 0x13b70]
-//!        step: Init StartFlow (0x103c0, the EasyUSB pipe open)
-//!        step: SetCmosIndex / SetCmosTable / SetFpgaTable (dirty-flag gated)
-//!        step 2: the 8051 flash update (0x13060 - observed on the wire)
-//!        step 3: xeyezHal_DownLoadFpga  - UNCONDITIONAL, every StartFlow
-//!        steps 4-8: ChipIDVerify / lens / CMOS_CFG / FPGA_CFG / LED tables
+//!   -> xeyezHal_StartFlow()                  [dispatch @0x16300]
+//!        Gen 1 (PID 0666/0668/2100): the open machine @0x13b70
+//!          step: Init StartFlow (0x103c0, the EasyUSB pipe open)
+//!          step: SetCmosIndex / SetCmosTable / SetFpgaTable (dirty-gated)
+//!          step 2: the 8051 flash update (0x13060)
+//!          step 3: xeyezHal_DownLoadFpga  -> THE BITSTREAM DOWNLOAD
+//!          steps 4-8: ChipIDVerify / lens / CMOS_CFG / FPGA_CFG / LED
+//!        Gen 2 (PID 2600/2500): the flow @0xaea0 - version poll,
+//!          flash-if-bootloader, CmosInit/FpgaCfg register tables,
+//!          lens, and DownLoadFpga = a NO-OP returning success
 //!   -> session init -> GetMcuVersion -> the license gates
 //! ```
 //!
@@ -29,28 +35,50 @@
 //! | SendFpgaCode announce | `7f 55 02 02 00 00 00 04` + size BE u32 (12 B) | 0x0202 | byte@+4 == 1 |
 //! | the file, RAW | bit-reversed bytes in <=64 KiB bulk writes | - | no replies |
 //! | FPGA_DOWNLOAD_END | `7f 55 02 03 00 00 00 00` | 0x0302 | byte@+4 == 1 |
-//! | FPGA_DOWNLOAD_DONE | `7f 55 02 01 00 00 00 01` | 0x0102 word 1 | byte@+4 == 1 |
+//! | FPGA_DOWNLOAD_DONE | `7f 55 02 01 01 00 00 00` | 0x0102 flags 1 | byte@+4 == 1 |
+//!
+//! (The DONE row is the turn-51 correction: recounting the pushes at
+//! `0x10130` - 8,8,1,0,0,1,1,2 bottom-up - gives a=2, b=1, c=FLAGS 1,
+//! d=0, word 0; the turn-50 table had wrongly placed the 1 in the
+//! trailing word: `...00 00 00 01`.)
 //!
 //! The frame builder (`0xb2f0`): `7f 55` magic u16 LE, u8 cmd-lo @+2,
 //! u8 cmd-hi @+3, u8 flags @+4, u8 @+5, u16 `swap_bytes(flag)` @+6.
 //! `SendFpgaCode` (@0xd570) reads the WHOLE file, bit-reverses every
 //! byte in place (`(b & 1) << 7 | ... ` = [`u8::reverse_bits`] - the
-//! slave-serial load order; skipped only on platform flag == 1, and
-//! this unit is not platform 1: the flash-update step 2 it gates ran in
-//! every capture), announces the size big-endian, then streams the
+//! slave-serial load order; skipped only on the Gen-1 platform word
+//! == 1), announces the size big-endian, then streams the
 //! file in <=0x10000-byte raw bulk writes (3 s each, no per-chunk
 //! reply), logging progress every 100 chunks.
 //!
-//! Why this matters (the T13 startup-begin failure): the DSP lives
-//! behind this Spartan-3A XC3S400A FPGA (`work_top.ncd;HW_TIMEOUT=FALSE`,
-//! `3s400aft256`, 2010/04/06 - the .bit header). The FPGA configuration
-//! is VOLATILE - the vendor re-downloads it on every device open - and
-//! until it is loaded the record plane (EP 0x83/0x03) is dead: the ENS
-//! probe stays silent and the cold machine's state 1 times out waiting
-//! for the DEVICE ID frame (vendor -2, the T13 bench result). Our
-//! driver never ran this download - the turn-32 "no FPGA upload on the
-//! wire" capture conclusion was a false negative: every capture started
-//! AFTER `McuManager25::connect` had already run `StartFlow`.
+//! History (why the T13 silence was misread): the T13 cold machine
+//! timed out at state 1 and turn 50 attributed it to a missing FPGA
+//! download, concluding the record plane (EP 0x83/0x03) was dead
+//! behind an unconfigured FPGA. Turn 51 falsified that: the captured
+//! unit is Gen-2 (the vendor NEVER sends the bitstream - a no-op on
+//! this platform), video streams with no download at all, and the
+//! T13 silence has a different root: the PU/OD ens plane of
+//! xEyeUSB.dll is a Gen-1 path, while the Gen-2 marker records flow
+//! as 64-B `0x0205` blob reads on the session plane
+//! ([`crate::protocol::runtime::CMD_BLOB_DATA`]).
+//!
+//! # Turn 51: this flow is GENERATION-1 ONLY
+//!
+//! The T14 bench ([4/7] FAIL, silence at START) was the first live run
+//! of this decode - and the silence is CORRECT behaviour for the
+//! captured unit: `xeyezHal_DownLoadFpga` is platform-dispatched
+//! (@0x14ba0), and on generation-2 hardware (PID 0471:2600/2500,
+//! [`crate::Platform`]) it is a **no-op that returns success** -
+//! `mov eax, 1; ret` - not a single wire byte. The bitstream is only
+//! downloaded to 1st-generation units (PID 0666/0668/2100), whose
+//! `StartFlow` runs the full open state machine @0x13b70. The 2nd-gen
+//! FPGA is configured from an on-board PROM - the wire proof: zero
+//! `7f 55 02 xx` frames and zero bulk writes above 64 B across THREE
+//! complete vendor connect cycles in cap7 (t=46/216/257), and video
+//! streams on our driver with no download at all (run 14).
+//!
+//! The frame decode stays byte-exact for a Gen-1 unit; the records
+//! bench gates it behind `--fpga` on Gen-2 hardware.
 
 use std::time::Duration;
 
@@ -87,12 +115,16 @@ pub const FPGA_CODE_CHUNK_TX: i32 = -10012;
 
 /// The 8-byte 7F 55 flow-step frame (`0xb2f0`, cited in the module doc).
 /// `cmd` is the u16 the existing runtime layer reads at +2 (LE); the
-/// trailing flag word is byte-swapped into +6/+7 exactly like the HAL.
-pub fn fpga_step_frame(cmd: u16, flag_word: u16) -> [u8; 8] {
+/// byte at +4 is the per-step FLAGS value (the DONE step carries 1
+/// there - turn 51 re-read of the pushes, fixing the turn-50 table);
+/// the trailing flag word is byte-swapped into +6/+7 exactly like the
+/// HAL.
+pub fn fpga_step_frame(cmd: u16, flags: u8, flag_word: u16) -> [u8; 8] {
     let mut f = [0u8; 8];
     f[..2].copy_from_slice(&FPGA_MAGIC.to_le_bytes());
     f[2] = cmd as u8;
     f[3] = (cmd >> 8) as u8;
+    f[4] = flags;
     f[6..8].copy_from_slice(&flag_word.swap_bytes().to_le_bytes());
     f
 }
@@ -102,7 +134,7 @@ pub fn fpga_step_frame(cmd: u16, flag_word: u16) -> [u8; 8] {
 /// file size as a BIG-endian u32 at +8).
 pub fn fpga_send_announce(size: usize) -> [u8; 12] {
     let mut f = [0u8; 12];
-    f[..8].copy_from_slice(&fpga_step_frame(0x0202, 4));
+    f[..8].copy_from_slice(&fpga_step_frame(0x0202, 0, 4));
     f[8..12].copy_from_slice(&(size as u32).to_be_bytes());
     f
 }
@@ -204,7 +236,7 @@ impl<'a> FpgaDownload<'a> {
         }
 
         // 1. FPGA_DOWNLOAD_START (0x1005a: cmd 0x0002, flags 0).
-        let f = fpga_step_frame(0x0002, 0);
+        let f = fpga_step_frame(0x0002, 0, 0);
         self.transport.write(&f).map_err(|e| {
             step_err("FPGA_DOWNLOAD_START", FPGA_CODE_TX, &format!("tx failed: {e}"))
         })?;
@@ -214,7 +246,7 @@ impl<'a> FpgaDownload<'a> {
 
         // 2. FPGA_DOWNLOAD_QUERY_CFG (0x10094: cmd 0x0102). The reply
         //    is kept raw (idcode/version candidates).
-        let f = fpga_step_frame(0x0102, 0);
+        let f = fpga_step_frame(0x0102, 0, 0);
         self.transport.write(&f).map_err(|e| {
             step_err("FPGA_DOWNLOAD_QUERY_CFG", FPGA_CODE_TX, &format!("tx failed: {e}"))
         })?;
@@ -244,7 +276,7 @@ impl<'a> FpgaDownload<'a> {
         self.milestones.push("fpga-code-sent");
 
         // 5. FPGA_DOWNLOAD_END (0x100f9: cmd 0x0302).
-        let f = fpga_step_frame(0x0302, 0);
+        let f = fpga_step_frame(0x0302, 0, 0);
         self.transport
             .write(&f)
             .map_err(|e| step_err("FPGA_DOWNLOAD_END", FPGA_CODE_TX, &format!("tx failed: {e}")))?;
@@ -252,8 +284,11 @@ impl<'a> FpgaDownload<'a> {
             .map_err(|(code, detail)| step_err("FPGA_DOWNLOAD_END", code, &detail))?;
         self.milestones.push("fpga-download-end");
 
-        // 6. FPGA_DOWNLOAD_DONE (0x10130: cmd 0x0102 with flag word 1).
-        let f = fpga_step_frame(0x0102, 1);
+        // 6. FPGA_DOWNLOAD_DONE (0x10130: pushes (8,8,1,0,0,1,1,2)
+        //    -> a=2, b=1, c=FLAGS 1, d=0, word 0 - the turn-51 re-read;
+        //    the turn-50 table wrongly put the 1 into the trailing
+        //    word: the correct frame is `7f 55 02 01 01 00 00 00`).
+        let f = fpga_step_frame(0x0102, 1, 0);
         self.transport.write(&f).map_err(|e| {
             step_err("FPGA_DOWNLOAD_DONE", FPGA_CODE_TX, &format!("tx failed: {e}"))
         })?;

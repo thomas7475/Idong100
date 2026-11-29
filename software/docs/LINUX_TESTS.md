@@ -455,25 +455,25 @@ Rx DEVICE ID Msg Err / illegal)`. **Turn 50 root cause** (the research
 the failure triggered): the driver never configured the FPGA - the
 vendor downloads `A_a_v4.4_BG0313.bit` on every device open
 (`xeyezHal_StartFlow` step 3) and the DSP behind the XC3S400A never
-answers until it is loaded. Fixed in turn 50 (protocol::fpga + the
-bench step [4/7]); the state-1 error now also names its cause
-(silence vs a wrong-frame answer). T13 is superseded by **T14**.
+answers until it is loaded. **Turn-51 correction**: that root cause
+was itself wrong - the unit is Gen-2 (the vendor NEVER downloads the
+bitstream to it), the ENS/EP-0x83 plane is Gen-1-only, and the state-1
+silence was the 2619 firmware ignoring a foreign plane. T13 is
+superseded by **T14** (DECIDED) and **T15** (the Gen-2 blob plane).
 
 ```
-# the full flow: session init -> FPGA download -> probe -> (the 8-state
-# ens_code.ldr upload) -> the record handshake loop:
-cargo run --features usb --example records -- --cmos --frames 10
-# the old T12 read-only behavior (no FPGA, no upload, report and stop):
-cargo run --features usb --example records -- --cmos --no-fpga --no-ldr
+# the full flow: session init -> the ENS probe -> (the 8-state
+# ens_code.ldr upload) -> the record handshake loop (Gen-1 plane):
+cargo run --features usb --example records -- --cmos --ens
+# the old T12 read-only behavior (no upload, report and stop):
+cargo run --features usb --example records -- --cmos --ens --no-ldr
 # NeedHandleMatch = 0 (type 0x26, no pairing loop):
-cargo run --features usb --example records -- --cmos --no-match
-# the FPGA download alone (decides the turn-50 wire decode):
-cargo run --features usb --example records -- --cmos --fpga-only
+cargo run --features usb --example records -- --cmos --ens --no-match
 ```
 
 ## T14 - THE P3c record plane WITH the FPGA bring-up (records --cmos, turn 50)
 
-The turn-50 flow adds step [4/7] before the probe: the FPGA bitstream
+The turn-50 flow added step [4/7] before the probe: the FPGA bitstream
 download (`A_a_v4.4_BG0313.bit`, 235,930 B, XC3S400A, SHA-pinned) -
 START `7f 55 02 00..` -> QUERY_CFG `7f 55 02 01..` -> announce
 `7f 55 02 02 00 00 00 04` + size BE -> the bit-reversed file in
@@ -481,21 +481,69 @@ START `7f 55 02 00..` -> QUERY_CFG `7f 55 02 01..` -> announce
 `research/idong100/agents/22-turn50/FINDINGS.md`). Then the probe
 ([5/7]) and the cold/hot start ([6/7]) as in T13.
 
-The verdict matrix:
+**T14 bench result (turn 51, the user's run): steps 1-3 PASS (runtime
+present at addr 2, identity + calibration intact, register phase +
+poll cycle 6/6), [4/7] FAIL at FPGA_DOWNLOAD_START with reply 0 B -
+the device stayed silent on a plane that had just answered six polls.
+NOT a wire bug: the unit is 2nd-generation hardware (the vendor's
+0x16dd0 PID decode: 0471:2500 -> platform 2), the vendor NEVER sends
+the bitstream to it (`xeyezHal_DownLoadFpga` on platform 2 = a no-op
+returning success), and the 2619 firmware simply ignores the `0x0002`
+command. The same re-decode proved cap7 contains THREE complete
+vendor connect cycles with ZERO bitstream bytes - the turn-50
+"zero bulk-out in run1" check had bulk and interrupt transfer codes
+swapped (USBPcap: ISO=0, INTR=1, CTRL=2, BULK=3). The bitstream
+download is now Gen-1-only in the bench (`--fpga` forces it), T14 is
+closed as DECIDED, and the record plane moves to the Gen-2 blob path
+(T15).**
+
+The T14 verdict matrix (kept for a Gen-1 unit, `--fpga`):
 
 | observation | verdict |
 | --- | --- |
 | [4/7] PASS + [6/7] all milestones + records flow | PASS: the marker plane is LIVE end-to-end - the blob layout decode is next |
 | [4/7] PASS, [6/7] state 1 still silent (`Short{64,0}` in the cause) | the DSP needs more than the bitstream: implement the open sequence's FPGA register/LED table steps (0xfd90/0xfc70/0xfa70 - the ini `*_Fpga` tables) or check the DSP-release timing (usbCom sleeps 1000 ms before the machine) |
 | [4/7] PASS, [6/7] state 1 answers with a WRONG frame (`BadType{..}`) | something IS alive on EP 0x83 after the FPGA download - capture that frame; it likely pins the pre-loop's OD 0x7EE reset exchange order |
-| [4/7] FAIL, any step, cause `Short`/`read error` | the device did not accept the flow - capture the run; compare bytes against `research/idong100/agents/22-turn50/artifacts/hal_DownLoadFpga_impl_0x10040.txt` |
+| [4/7] FAIL, any step, cause `Short`/`read error` | on Gen-2 hardware this is EXPECTED (the T14 result); on Gen-1: capture the run; compare bytes against `research/idong100/agents/22-turn50/artifacts/hal_DownLoadFpga_impl_0x10040.txt` |
 | [4/7] FAIL, `reply ... magic/ack mismatch` with a real frame | the FPGA download decode is falsified on this unit - send the printed reply bytes; check the platform flag (the bit-reversal skip) |
 | [5/7] probe ALIVE straight after [4/7] | the FPGA download woke the DSP with its resident code - the hot start finishes it |
 
-PASS criteria: [4/7] prints the QUERY_CFG reply + PASS; [6/7] the
-milestones print in order and at least one complete record exchange
-follows. The FPGA download adds ~250 ms of wire time (235,930 B in 4
-writes) - the run stays well inside the self-reboot window.
+## T15 - THE P3c GEN-2 BLOB RECORD PLANE (records --cmos, turn 51)
+
+The platform-aware record-plane bench: the register phase now sends
+the FULL vendor sequence (both CMOS sensors framed `0x0004`..`0x0404`,
+the FPGA register table framed `0x0003`..`0x0303` - 26 writes, exactly
+cap7), [4/7] decodes the hardware platform from the PID and skips the
+bitstream on Gen-2 (the vendor no-op), and the record probe moves to
+the Gen-2 plane: `0x0005` GET_CAL_INFO_START (GetBlobBegin) then 64-B
+`0x0205` blob records (GetBlobData) at the vendor's `USBComFPS = 35`
+cadence. The old ENS/EP-0x83 plane stays behind `--ens` (a Gen-1
+unit), the bitstream behind `--fpga`.
+
+```
+# the full Gen-2 flow: register phase -> platform check -> blob records:
+cargo run --features usb --example records -- --cmos --frames 10
+# more records (the raw 64-B dumps land in records-out/):
+cargo run --features usb --example records -- --cmos --frames 100 --out recdir
+# the Gen-1 plane (EP 0x83 probe + the ens_code.ldr cold start):
+cargo run --features usb --example records -- --cmos --ens
+# force the Gen-1 bitstream download on this Gen-2 unit (decides nothing):
+cargo run --features usb --example records -- --cmos --fpga --fpga-only
+```
+
+The verdict matrix:
+
+| observation | verdict |
+| --- | --- |
+| [3/7] PASS + [5/7] `0x0005` answered + records with code 04 (NEW frames) | **PASS**: the Gen-2 marker plane is LIVE - the blob payload layout (the bytes past the frame counter) is the next decode, pair the dumps with the classifying.dll model |
+| records answered but all code 00 (no new frame) | the device pipeline is up but not producing data - the vendor saw live 0x0205 records only while an app consumed them; **T16 is the A/B with a video session running at the same time** |
+| [5/7] `0x0005` itself silent | the register phase may need a fresh device landing (the self-reboot window) - rerun; if it persists, the blob-flow gate (StereoCameraBridge/classifier state) is the next decode |
+| [5/7] `0x0005` answered, every `0x0205` silent | the blob flow is open but the reader is gated - same ladder: fresh landing, then T16 with video, then the StereoCameraBridge gates |
+
+PASS criteria: [3/7] the 2-sensor register phase completes (26 writes,
+each acked); [5/7] `0x0005` acked; [6/7] at least one `0x0205` record
+with code 04; raw dumps in the outdir. Everything is a read or the
+same register tables T5 already sends - no new write paths.
 
 ## T8 - THE P2.3 8051 firmware upload (controlled flash replay)
 

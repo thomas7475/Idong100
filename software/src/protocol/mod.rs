@@ -110,13 +110,65 @@ pub const MARKER_RECORD_MIN: usize = 0x3bc;
 /// Slot quality gate: slot+0x24 (i32) >= 50 -> tracked.
 pub const QUALITY_GATE: i32 = 50;
 
-// ---- Runtime record plane (turn 46: xEyeUSB.dll usbCom worker @RVA 0x11770,
-//      ens subsystem @0xeb00-0x10900, all disassembled - see docs/PROTOCOL.md
-//      "Runtime record plane") ----
-/// Vendor bulk pair the record plane runs on: the 7F 55 session stays on
-/// EP 0x02/0x82 (calibrated: EasyUSB write pipe 0 / read pipe 1, the
-/// USBPcap-proven pair), and usbCom + the ens loader use read pipe 2 /
-/// write pipe 3 -> the second MI_04 bulk pair (512 B maxpacket).
+// ---- Hardware platform (turn 51: xeyezHal.dll 0x16dd0 -> 0x17090/0x17010;
+//      the PID-based auto-detect the vendor dispatches EVERY xeyezHal
+//      entry point on - see docs/PROTOCOL.md "Hardware platforms") ----
+/// The vendor hardware generation, decoded from the USB PID.
+///
+/// The detect (@0x16dd0) asks UsbPlugDetect.dll for the plug-in buffer,
+/// lowercases it and matches `vid_0471&pid_XXXX` substrings; the raw
+/// value lands in the word at 0x100821f4, and the getter (@0x17010)
+/// maps it: 1..3 = generation 1, >= 4 = generation 2:
+///
+/// | PID | raw | generation |
+/// |---|---|---|
+/// | 0471:0666 | 1 | 1 |
+/// | 0471:0668 | 2 | 1 |
+/// | 0471:2100 | 3 | 1 |
+/// | 0471:2600 (bootloader) | 4 | **2** |
+/// | 0471:2500 (runtime) | 5 | **2** |
+///
+/// Everything below differs per generation: generation 1 runs the
+/// `xeyezHal_StartFlow` open state machine @0x13b70 (8051 flash check,
+/// **the FPGA bitstream download**, ChipIDVerify, CMOS_CFG, FPGA_CFG,
+/// lens/LED tables) and serves marker records on the second bulk pair
+/// ([`EP_RECORD_IN`]/[`EP_RECORD_OUT`], PU/OD frames, the ens loader).
+/// Generation 2 runs the lighter flow @0xaea0 (no bitstream - the FPGA
+/// is configured from an on-board PROM, which is why video streams with
+/// no host download) and serves the marker records as 64-B blob reads
+/// on the SESSION plane (see [`runtime::CMD_BLOB_DATA`]). The captured
+/// unit (0471:2600/2500) is generation 2 - the wire proof: zero
+/// bitstream bytes and zero EP 0x83 traffic in every capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    /// 1st generation (0666/0668/2100): FPGA download + PU/OD record plane.
+    Gen1,
+    /// 2nd generation (2600/2500): PROM-configured FPGA + blob records
+    /// on the session plane (0x0005 begin / 0x0205 reads).
+    Gen2,
+}
+
+impl Platform {
+    /// The vendor's PID decode (0x16dd0); unknown PIDs answer `None`
+    /// (the vendor's getter returns 0 there and every HAL entry fails).
+    pub fn from_pid(pid: u16) -> Option<Platform> {
+        match pid {
+            PID_V10 | PID_V20 | PID_V21 => Some(Platform::Gen1),
+            PID_BOOTLOADER | PID_RUNTIME => Some(Platform::Gen2),
+            _ => None,
+        }
+    }
+}
+
+// ---- Runtime record plane, GENERATION 1 (turn 46: xEyeUSB.dll usbCom worker
+//      @RVA 0x11770, ens subsystem @0xeb00-0x10900 - see docs/PROTOCOL.md
+//      "Runtime record plane"; turn 51: this plane is Gen-1 ONLY - the
+//      Gen-2 unit never touches EP 0x83/0x03, its records flow on the
+//      session plane as 0x0205 blob reads) ----
+/// Vendor bulk pair the Gen-1 record plane runs on: the 7F 55 session
+/// stays on EP 0x02/0x82 (calibrated: EasyUSB write pipe 0 / read pipe
+/// 1, the USBPcap-proven pair), and usbCom + the ens loader use read
+/// pipe 2 / write pipe 3 -> the second MI_04 bulk pair (512 B maxpacket).
 pub const EP_RECORD_IN: u8 = 0x83;
 pub const EP_RECORD_OUT: u8 = 0x03;
 /// OD frame type announcing one record is ready (u16 @ status +4).
@@ -248,3 +300,26 @@ pub const EEPROM_HEADER_TAG: &[u8; 16] = b"ef0123456789abcd";
 pub const EEPROM_SIZE: usize = 2048;
 /// Mirror stride: every record is duplicated at +0x400.
 pub const EEPROM_MIRROR_STRIDE: usize = 0x400;
+
+// ---- Generation-2 record plane (turn 51: the blob flow - xeyezHal.dll
+//      GetBlobBegin @0x8870 "GET_CAL_INFO_START", GetBlobData/GetImageData
+//      p2 impls @0x7c00-0x8500, all read through the 0x30a0 session
+//      flow wrapper on EP 0x02/0x82 - see docs/PROTOCOL.md "Gen-2 blob
+//      records") ----
+/// Cmd `0x0005` word 0 - GetBlobBegin, "GET_CAL_INFO_START" (GetBlobBegin
+/// @0x8870: flow frame a=5, w=0; registers the StereoCameraBridge blob
+/// consumer). Observed on the wire in cap7: the steady state sends one
+/// roughly every 10 s while no game runs (each answered by a bare ack -
+/// blob data only flows once the classifier side is up).
+pub const BLOB_BEGIN_CMD: u16 = 0x0005;
+/// Cmd `0x0205` - GetBlobData, the 64-B marker-record read of the
+/// 2nd-generation plane (GetBlobData/GetImageData p2 impls: flow frame
+/// a=5, b=2, rlen 64). The vendor's data thread reads it at
+/// `USBComFPS = 35` (xEyeUsb.ini); the observed reply body carries the
+/// video frame counter (code 0x04 = a new frame) and the blob payload -
+/// see [`video::StreamPollState`] for the decoded head and
+/// [`RuntimeSession::poll_stream`] for the read.
+pub const BLOB_DATA_CMD: u16 = 0x0205;
+/// Length of one 0x0205 blob record on the wire (64 B: 6-B 7F 55 header
+/// + 58-B body, one bulk transfer).
+pub const BLOB_RECORD_LEN: usize = 64;

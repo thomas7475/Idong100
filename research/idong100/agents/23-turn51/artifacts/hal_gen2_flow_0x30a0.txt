@@ -1,0 +1,118 @@
+### 0x30a0 @ RVA 0x30a0  
+000030a0  55                   push ebp
+000030a1  8bec                 mov ebp, esp
+000030a3  83ec08               sub esp, 8
+000030a6  894df8               mov dword ptr [ebp - 8], ecx
+000030a9  6a08                 push 8
+000030ab  6a00                 push 0
+000030ad  8b45f8               mov eax, dword ptr [ebp - 8]
+000030b0  0508050000           add eax, 0x508
+000030b5  50                   push eax
+000030b6  e815efffff           call 0x10001fd0  ; MSVCR80.dll!memset
+000030bb  83c40c               add esp, 0xc
+000030be  668b4d18             mov cx, word ptr [ebp + 0x18]
+000030c2  51                   push ecx
+000030c3  8a5514               mov dl, byte ptr [ebp + 0x14]
+000030c6  52                   push edx
+000030c7  8a4510               mov al, byte ptr [ebp + 0x10]
+000030ca  50                   push eax
+000030cb  8a4d0c               mov cl, byte ptr [ebp + 0xc]
+000030ce  51                   push ecx
+000030cf  8a5508               mov dl, byte ptr [ebp + 8]
+000030d2  52                   push edx
+000030d3  8b45f8               mov eax, dword ptr [ebp - 8]
+000030d6  0508010000           add eax, 0x108
+000030db  50                   push eax
+000030dc  8b4df8               mov ecx, dword ptr [ebp - 8]
+000030df  e82cffffff           call 0x10003010  ; ->0x3010
+000030e4  68e8030000           push 0x3e8
+000030e9  8b4d20               mov ecx, dword ptr [ebp + 0x20]
+000030ec  51                   push ecx
+000030ed  8b55f8               mov edx, dword ptr [ebp - 8]
+000030f0  81c208010000         add edx, 0x108
+000030f6  52                   push edx
+000030f7  6a00                 push 0
+000030f9  e8d2fdffff           call 0x10002ed0  ; EasyUsb.dll!EasyUsb.dll!ord2
+000030fe  83c410               add esp, 0x10
+00003101  85c0                 test eax, eax
+00003103  7d07                 jge 0x1000310c
+00003105  b8f0d8ffff           mov eax, 0xffffd8f0
+0000310a  eb74                 jmp 0x10003180  ; ->0x3180
+0000310c  8b45f8               mov eax, dword ptr [ebp - 8]
+0000310f  0508050000           add eax, 0x508
+00003114  8b4df8               mov ecx, dword ptr [ebp - 8]
+00003117  89810c0a0400         mov dword ptr [ecx + 0x40a0c], eax
+0000311d  6888130000           push 0x1388
+00003122  8b5524               mov edx, dword ptr [ebp + 0x24]
+00003125  52                   push edx
+00003126  8b45f8               mov eax, dword ptr [ebp - 8]
+00003129  0508050000           add eax, 0x508
+0000312e  50                   push eax
+0000312f  6a01                 push 1
+00003131  e8a0fdffff           call 0x10002ed6  ; EasyUsb.dll!EasyUsb.dll!ord1
+00003136  83c410               add esp, 0x10
+00003139  8945fc               mov dword ptr [ebp - 4], eax
+0000313c  8b4dfc               mov ecx, dword ptr [ebp - 4]
+0000313f  3b4d24               cmp ecx, dword ptr [ebp + 0x24]
+00003142  7407                 je 0x1000314b
+00003144  b8f1d8ffff           mov eax, 0xffffd8f1
+00003149  eb35                 jmp 0x10003180  ; ->0x3180
+0000314b  8b55f8               mov edx, dword ptr [ebp - 8]
+0000314e  8b820c0a0400         mov eax, dword ptr [edx + 0x40a0c]
+00003154  0fb708               movzx ecx, word ptr [eax]
+00003157  81f97f550000         cmp ecx, 0x557f
+0000315d  7515                 jne 0x10003174
+0000315f  8b55f8               mov edx, dword ptr [ebp - 8]
+00003162  8b820c0a0400         mov eax, dword ptr [edx + 0x40a0c]
+00003168  0fb64804             movzx ecx, byte ptr [eax + 4]
+0000316c  0fb6551c             movzx edx, byte ptr [ebp + 0x1c]
+00003170  3bca                 cmp ecx, edx
+00003172  7407                 je 0x1000317b
+00003174  b8f2d8ffff           mov eax, 0xffffd8f2
+00003179  eb05                 jmp 0x10003180  ; ->0x3180
+0000317b  b801000000           mov eax, 1
+00003180  8be5                 mov esp, ebp
+00003182  5d                   pop ebp
+00003183  c22000               ret 0x20
+
+### 0x3010 @ RVA 0x3010  
+00003010  55                   push ebp
+00003011  8bec                 mov ebp, esp
+00003013  51                   push ecx
+00003014  894dfc               mov dword ptr [ebp - 4], ecx
+00003017  8b45fc               mov eax, dword ptr [ebp - 4]
+0000301a  8b4d08               mov ecx, dword ptr [ebp + 8]
+0000301d  89880c0a0400         mov dword ptr [eax + 0x40a0c], ecx
+00003023  8b55fc               mov edx, dword ptr [ebp - 4]
+00003026  8b820c0a0400         mov eax, dword ptr [edx + 0x40a0c]
+0000302c  66c7007f55           mov word ptr [eax], 0x557f
+00003031  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00003034  8b910c0a0400         mov edx, dword ptr [ecx + 0x40a0c]
+0000303a  8a450c               mov al, byte ptr [ebp + 0xc]
+0000303d  884202               mov byte ptr [edx + 2], al
+00003040  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00003043  8b910c0a0400         mov edx, dword ptr [ecx + 0x40a0c]
+00003049  8a4510               mov al, byte ptr [ebp + 0x10]
+0000304c  884203               mov byte ptr [edx + 3], al
+0000304f  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00003052  8b910c0a0400         mov edx, dword ptr [ecx + 0x40a0c]
+00003058  8a4514               mov al, byte ptr [ebp + 0x14]
+0000305b  884204               mov byte ptr [edx + 4], al
+0000305e  8b4dfc               mov ecx, dword ptr [ebp - 4]
+00003061  8b910c0a0400         mov edx, dword ptr [ecx + 0x40a0c]
+00003067  8a4518               mov al, byte ptr [ebp + 0x18]
+0000306a  884205               mov byte ptr [edx + 5], al
+0000306d  0fb74d1c             movzx ecx, word ptr [ebp + 0x1c]
+00003071  81e100ff0000         and ecx, 0xff00
+00003077  c1f908               sar ecx, 8
+0000307a  0fb7551c             movzx edx, word ptr [ebp + 0x1c]
+0000307e  81e2ff000000         and edx, 0xff
+00003084  c1e208               shl edx, 8
+00003087  0bca                 or ecx, edx
+00003089  8b45fc               mov eax, dword ptr [ebp - 4]
+0000308c  8b900c0a0400         mov edx, dword ptr [eax + 0x40a0c]
+00003092  66894a06             mov word ptr [edx + 6], cx
+00003096  8be5                 mov esp, ebp
+00003098  5d                   pop ebp
+00003099  c21800               ret 0x18
+
